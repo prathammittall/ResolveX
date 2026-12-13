@@ -118,3 +118,19 @@ Health states: `healthy`, `degraded`, `down`, `pending`, `maintenance` (`unknown
 ## Inbound webhooks
 - `POST /webhooks/alerts` — `{ serviceId, eventId, eventType: firing|recovery, severity, message, occurredAt }` with service webhook key.
 - `POST /webhooks/deployments` — deployment body (see above) with service webhook key.
+
+## GitHub Actions
+
+Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, APP_URL and PUBLIC_API_URL in the server environment. Use the HTTPS origin serving /api for PUBLIC_API_URL and register its /api/integrations/github/callback in the GitHub OAuth app. Keep the existing SECRETS_ENCRYPTION_KEY stable. Reauthorize existing connections to grant repo, read:org and workflow. The connected GitHub user needs repository write access for workflow changes and webhook administration for setup. Use a dedicated account limited to intended repositories. Workspace admins operate using that connection.
+
+In Integrations → GitHub, link the repository using GitHub’s exact owner/name spelling. Select Actions → Set up tracking and alerts. This configures a signed webhook specific to the repository link. Use either this setup or the manual hook, avoiding duplicate subscriptions. Remove obsolete hooks in GitHub when unlinking. Configure SMTP for optional email and review Notifications preferences. Workflow and deployment failures and new open security alerts notify the connector and linked service owners. Use Activity for jobs and individual check events. Only future delivered events enter this history. Reauthorize and use the live runs list for prior runs. GitHub feature availability and repository permissions govern native security alerts.
+
+Under /api/integrations/github/repositories/:id/actions, GET accepts page and failed=1, GET /workflows lists workflows, and POST accepts one of these admin operations.
+
+- {"operation":"subscribe"}
+- {"operation":"install","check":"dependencies"} (also quality or ci)
+- {"operation":"toggle","id":123,"enabled":true}
+
+Review and merge setup PRs. Dependency checks use Trivy on supported files, including weekly scans. The other templates use Node 24, npm ci and root scripts. Adapt PRs for other stacks or required test services. A push can run the proposed workflow on its setup branch. Workflow toggles affect GitHub immediately. ResolveX does not deploy application code automatically.
+
+Verify by dispatching a workflow on a test branch. Compare the run and job IDs in GitHub deliveries with Activity, confirm that one failed run generates a notification, and rerun it to check attempt history. Inspect the GitHub run log for detailed scanner findings.

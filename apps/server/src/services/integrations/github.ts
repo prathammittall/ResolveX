@@ -1,3 +1,4 @@
+import { notifyUsers } from '../notify/index.js';
 import { createHmac } from 'node:crypto';
 import { db } from '../../prisma/db.js';
 import { decryptSecret, encryptSecret, hmacSha256Hex, safeEqual } from '../../lib/crypto.js';
@@ -21,7 +22,7 @@ export function githubAuthorizeUrl(companyId: number, userId: number): string {
   const payload = Buffer.from(JSON.stringify({ c: companyId, u: userId, e: Date.now() + 10 * 60_000 })).toString('base64url');
   const sig = createHmac('sha256', stateSecret()).update(payload).digest('base64url');
   const redirect = `${(process.env.PUBLIC_API_URL || process.env.APP_URL || 'http://localhost:3001').replace(/\/$/, '')}/api/integrations/github/callback`;
-  const params = new URLSearchParams({ client_id: process.env.GITHUB_CLIENT_ID!, redirect_uri: redirect, scope: 'repo read:org', state: `${payload}.${sig}` });
+  const params = new URLSearchParams({ client_id: process.env.GITHUB_CLIENT_ID!, redirect_uri: redirect, scope: 'repo read:org workflow', state: `${payload}.${sig}` });
   return `https://github.com/login/oauth/authorize?${params}`;
 }
 
@@ -105,6 +106,36 @@ export async function handleGithubWebhook(rawBody: string, headers: { signature:
   };
   const event = headers.event;
   if (event === 'ping') return Response.json({ ok: true, pong: true });
+  if (event && ['workflow_run','workflow_job','check_run','check_suite','deployment_status','dependabot_alert','code_scanning_alert'].includes(event)) {
+    const item = payload[event] ?? payload.alert;
+    const id = item?.id ?? item?.number;
+    if (!item || !Number.isSafeInteger(id)) return fail(400, 'Missing event identity');
+    const state = String(item.conclusion || item.status || item.state || payload.action || 'unknown');
+    const attempt = item.run_attempt || 1;
+    const externalId = [fullName, id, attempt, state, payload.action].join(':');
+    const branch = item.head_branch || payload.deployment?.ref;
+    const name = item.name || item.rule?.description || item.security_advisory?.summary || payload.deployment?.environment || item.app?.name || event;
+    const title = String(name) + (event === 'workflow_run' ? ' #' + item.run_number + ' · attempt ' + attempt : '');
+    const url = typeof item.html_url === 'string' && item.html_url.startsWith('https://github.com/') ? item.html_url : 'https://github.com/' + fullName + '/actions';
+    const data = { title, url, branch, state, author: payload.sender?.login, occurredAt: item.completed_at || item.updated_at || item.created_at };
+    const refs = extractTaskRefs(branch, item.display_title, item.head_commit?.message);
+    try {
+      await store(event, externalId, data, refs);
+    } catch (error) {
+      if (!(await db.orm.public.GitHubEvent.where({ companyId, kind:event, externalId }).first())) throw error;
+    }
+    const failure = ['workflow_run','deployment_status'].includes(event) && ['failure','error','timed_out','action_required','startup_failure'].includes(state);
+    const alert = event.endsWith('_alert') && ['open','reopened'].includes(state);
+    if (failure || alert) {
+      const connection = await db.orm.public.GitHubConnection.where({ companyId }).first();
+      const service = link.serviceId ? await db.orm.public.Service.where({ id:link.serviceId, companyId }).first() : null;
+      await notifyUsers(companyId, [connection?.connectedById, service?.ownerId, service?.backupOwnerId], {
+        type:'github.failure', title:fullName + ' · ' + state + ' · ' + title,
+        body:[branch, item.head_sha, url].filter(Boolean).join(' · '),
+        link:'/dashboard/integrations?github=actions', dedupeKey:['github',companyId,event,externalId].join(':'),
+      });
+    }
+  }
   if (event === 'push') {
     const branch = String(payload.ref ?? '').replace('refs/heads/', '');
     for (const c of (payload.commits ?? []).slice(0, 50)) {

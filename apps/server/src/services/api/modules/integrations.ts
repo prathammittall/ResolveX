@@ -1,3 +1,4 @@
+import { checks, githubActions } from '../../integrations/actions.js';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { db } from '../../../prisma/db.js';
@@ -145,17 +146,44 @@ export async function integrationRoutes(ctx: RouteContext): Promise<Response | n
       const id = intParam(seg[3], 'Repository');
       const repo = await db.orm.public.RepositoryLink.where({ id, companyId }).first();
       if (!repo) throw notFound('Repository');
-      if (method === 'DELETE') {
+      if (seg[4] === 'actions') {
+        const conn = await db.orm.public.GitHubConnection.where({ companyId }).first();
+        if (!conn) throw badRequest('Connect GitHub first.');
+        const actions = githubActions(repo.fullName, decryptSecret(conn.accessTokenEncrypted));
+        if (method === 'GET') {
+          if (seg[5] === 'workflows') return ok({ workflows: await actions.workflows() });
+          const page = Number(searchParams.get('page') || 1);
+          if (!Number.isSafeInteger(page) || page < 1) throw badRequest('Invalid page');
+          return ok(await actions.runs(page, searchParams.get('failed') === '1'));
+        }
+        if (method !== 'POST' || seg.length !== 5) throw badRequest('Unsupported Actions request');
+        const input = await parseBody(ctx, z.discriminatedUnion('operation', [
+          z.object({ operation: z.literal('install'), check: z.enum(checks) }).strict(),
+          z.object({ operation: z.literal('toggle'), id: z.number().int().positive(), enabled: z.boolean() }).strict(),
+          z.object({ operation: z.literal('subscribe') }).strict(),
+        ]));
+        if (input.operation === 'install') return ok(await actions.install(input.check));
+        if (input.operation === 'toggle') await actions.toggle(input.id, input.enabled);
+        if (input.operation === 'subscribe') {
+          const origin = (process.env.PUBLIC_API_URL || process.env.APP_URL || '').replace(/\/$/, '');
+          await actions.subscribe(origin + '/api/webhooks/github?link=' + repo.id, decryptSecret(repo.webhookSecretEncrypted));
+        }
+        return ok();
+      }
+      if (seg.length > 4 && seg[4] !== 'activity') throw notFound('Repository operation');
+      if (seg.length === 4 && method === 'DELETE') {
         await db.orm.public.RepositoryLink.where({ id }).delete();
         return ok();
       }
       if (method === 'PATCH') {
         const body = await parseBody(ctx, z.object({ projectId: z.string().uuid().nullable().optional(), serviceId: z.number().int().positive().nullable().optional() }).strict());
-        return ok({ repository: await db.orm.public.RepositoryLink.where({ id }).update(body as never) });
+        if (body.serviceId && !(await db.orm.public.Service.where({ id: body.serviceId, companyId }).first())) throw notFound('Service');
+        await db.orm.public.RepositoryLink.where({ id }).update(body as never);
+        return ok({ repository: { id, fullName: repo.fullName, projectId: repo.projectId, serviceId: repo.serviceId, ...body } });
       }
       if (seg[4] === 'activity' && method === 'GET') {
         const conn = await db.orm.public.GitHubConnection.where({ companyId }).first();
-        const stored = await db.orm.public.GitHubEvent.where({ companyId, repository: repo.fullName }).orderBy((e) => e.occurredAt.desc()).limit(30).all();
+        const stored = await db.orm.public.GitHubEvent.where({ companyId, repository: repo.fullName }).orderBy((e) => e.occurredAt.desc()).offset(pageParams(searchParams).offset).limit(30).all();
         let live = null;
         if (conn) {
           try {

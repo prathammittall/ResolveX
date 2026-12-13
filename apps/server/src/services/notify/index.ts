@@ -14,6 +14,7 @@ import { log } from '../../lib/logger.js';
  */
 
 export const NOTIFICATION_TYPES = [
+  'github.failure',
   'incident.created',
   'incident.assigned',
   'incident.escalated',
@@ -37,6 +38,7 @@ export type NotificationSettings = Partial<Record<NotificationType, ChannelPrefs
 
 /** Defaults: everything in-app; email only for things that need attention now. */
 const DEFAULT_EMAIL: ReadonlySet<NotificationType> = new Set([
+  'github.failure',
   'incident.created',
   'incident.assigned',
   'incident.escalated',
