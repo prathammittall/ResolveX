@@ -1,0 +1,12 @@
+exporters:
+  otlphttp/traces:
+    endpoint: ${env:RESOLVEX_TRACES_ENDPOINT}
+    headers:
+      Authorization: ${env:RESOLVEX_TRACES_AUTHORIZATION}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/traces]

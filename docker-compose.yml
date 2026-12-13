@@ -28,6 +28,7 @@ x-server-env: &server-env
   AI_BASE_URL: ${AI_BASE_URL:-}
   ALLOW_PRIVATE_NETWORK_TARGETS: ${ALLOW_PRIVATE_NETWORK_TARGETS:-false}
   LOG_LEVEL: ${LOG_LEVEL:-info}
+  TRACE_URL_TEMPLATE: ${TRACE_URL_TEMPLATE:-}
 
 services:
   postgres:

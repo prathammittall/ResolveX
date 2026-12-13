@@ -1,12 +1,20 @@
 # Service health monitoring and integration
 
+[Configure the stack](#enable-the-observability-stack) · [Connect Alertmanager](ALERTMANAGER.md)
+
 ## What ResolveX measures today
+
+The service detail page calls `GET /api/services/:id/telemetry` with the existing service read permission. The server queries Prometheus with both tenant and service IDs. The response includes traffic, probe timings, sample ages, query errors, an assessment with reasons and an optional trace link. It refreshes every minute while enabled. Only the external trace backend can enforce trace access permissions. Configure it to require tenant-specific authorization.
+
+The assessment is a snapshot. All returned probes failing with fresh data and complete queries shows down. Partial probe failures, high 5xx or slow p95 show degraded. Missing activity, stale samples and query errors can produce unknown. A successful probe alone can demonstrate reachability without any observed user traffic. Prometheus stores the history. Alertmanager sends sustained failures to the incident engine independently of whether the dashboard is open.
+
+## Built-in HTTP monitors
 
 ResolveX runs scheduled HTTP requests from its worker. A monitor can require an expected status, response text, a header or a JSON field. It can flag slow responses and retry a request before counting the check as failed. Consecutive check results drive state transitions. The worker saves the outcome, HTTP code, elapsed time, error text and final attempt number. The dashboard can derive synthetic availability and latency percentiles from stored checks. See the [monitor engine](../apps/server/src/services/monitoring/engine.ts) and the [HTTP client](../apps/server/src/lib/safe-http.ts).
 
 That elapsed time covers the request and any redirects for an attempt. The worker performs network I/O, but history cannot tell an operator how much time was spent in DNS resolution, TCP connection, TLS negotiation or waiting for a response. It also has no denominator for real user requests. Three failed probes are evidence about those probes and their location.
 
-## Proposed design
+## Signal selection and design goals
 
 Pull a readiness endpoint, probe a representative user-facing operation, and accept independently collected request metrics. A backend can implement either integration using ordinary HTTPS and JSON. Services that already expose Prometheus or OpenTelemetry metrics can report through a collector or adapter. A service-local reporter can lose the ability to send updates during an outage, so a missed report becomes **stale**, with its last observation visible. External probes continue independently.
 
@@ -102,7 +110,7 @@ def publish_health_window(window):
         return response.status
 ```
 
-## Initial decision rules and demo
+## Alternative demo settings for the proposed webhook
 
 Start with a 30-second probe interval, three failed checks before opening an incident, and three successful service-wide checks before mitigation. Show a single-region error as suspected regional impact while another location is healthy. For one-minute telemetry windows, try a 5% failed-request rate with a minimum of 100 requests for three consecutive windows. Keep low-volume windows visible and mark missing telemetry stale after three missed windows. Use an agreed p95 objective and a recent baseline to describe latency changes. Keep latency-only deviations in a degraded state until the impact warrants incident escalation. These are demo settings. Production thresholds depend on traffic, acceptable detection delay and service objectives.
 
@@ -115,11 +123,74 @@ Start with a 30-second probe interval, three failed checks before opening an inc
 | Stop the metrics reporter | Last telemetry age increases and changes to stale, scheduled probes continue |
 | Recover one of two required paths | Timeline shows partial recovery and retains the incident until service-wide verification |
 
-## Implementation order
+## Recovery policy
 
-1. Fix aggregate recovery and make manual and scheduled checks share a lease. Verify overlapping monitors cannot clear an active failure independently.
-2. Write phase evidence and a separate error category into check history. Record threshold and source in incident events. Keep check failure rates separate from real-request failure rates in the UI.
-3. Add the versioned metrics receiver, rate limits and replay handling, then dashboards for freshness, traffic, error rate and latency. Verify low-volume, missing and late windows.
-4. Add a second probe vantage point, a controlled demonstration with representative failure cases, and checks for worker queue health. Report detection and recovery delays observed during that demonstration.
+An enabled monitor still down or degraded prevents a successful sibling from mitigating the incident. Only healthy checks count toward the recovery threshold. Monitor-only incidents move to mitigated when all enabled monitors are healthy. Mixed incidents with external alert evidence require separate confirmation. An Alertmanager resolution adds timeline evidence. Responders confirm final resolution.
 
 References [Google SRE monitoring](https://sre.google/sre-book/monitoring-distributed-systems/) · [Prometheus Blackbox Exporter](https://github.com/prometheus/blackbox_exporter) · [OpenTelemetry HTTP metrics](https://opentelemetry.io/docs/specs/semconv/http/http-metrics/)
+
+## Enable the observability stack
+
+The optional Compose stack adds Prometheus, Blackbox Exporter, an OpenTelemetry Collector and Alertmanager. The API and worker use the internal Prometheus URL. The default Compose deployment continues to run scheduled HTTP monitors without these services.
+
+1. Create a service in ResolveX and get its company ID and service ID. Replace the illustrative IDs `7` and `42` in the sample target files with the actual numeric IDs, keeping the quotes.
+2. Set `RESOLVEX_OTLP_TOKEN` in the deployment `.env` to a random value from `openssl rand -hex 32`. Keep it separate from ResolveX webhook keys.
+3. Copy `observability/targets/blackbox.example.yml` to `observability/targets/blackbox.yml` for external HTTP probes. Set the target to a stable, approved URL such as a public readiness or read-only user journey endpoint. The sample HTTP module uses GET, expects a 2xx response and leaves redirects disabled. The exporter performs a network request to each configured destination. Keep its endpoint private and restrict exporter egress to approved destinations in production. Use ResolveX HTTP monitor assertions when a response body check is required.
+4. Copy `observability/targets/otlp.example.yml` to `observability/targets/otlp.yml` for request telemetry. The included Collector represents one service at one location. Give every other service or location its own authenticated OTLP listener and dedicated Prometheus scrape endpoint. Map each endpoint exactly once with the corresponding IDs and location. Prometheus attaches the deployment labels from the target file and prefers those labels over names supplied by metric producers.
+5. Start the stack from the repository root, using both Compose files for later status and configuration commands.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.observability.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.observability.yml ps
+```
+
+Probe and OTLP target files start empty and Prometheus discovers changes to them automatically. Provide a different `location` label and an `__probe_exporter` address for each remote probe location. The address must refer to an independently deployed Blackbox Exporter that Prometheus can reach privately. Each location reports its own result and HTTP phase timings. Use HTTPS for probes that should test TLS.
+
+Prometheus, Alertmanager and Blackbox Exporter have no host port published. The authenticated OTLP HTTP receiver binds to host loopback on port 4318 for local onboarding. Use a protected private network and TLS for remote telemetry sources. Keep scrape endpoints and target files under operator control. For an existing Prometheus deployment, configure `PROMETHEUS_URL` and optionally `PROMETHEUS_TOKEN` on the API and worker directly. The external deployment must use the same trusted labels and metric names.
+
+### Export HTTP server metrics
+
+Enable the stable OpenTelemetry HTTP server instrumentation in the monitored app. Pick one server-side observation point for each request. A gateway and a backend can both count the same request. Configure cumulative, explicit-bucket histograms using seconds and ensure the instrument exports `http.server.request.duration` and the `http.response.status_code` attribute. Prometheus exposes it as `http_server_request_duration_seconds_bucket`, `http_server_request_duration_seconds_count` and `http_server_request_duration_seconds_sum`, with `http_response_status_code` for status. Use consistent bucket bounds across replicas and a unique `service.instance.id` for each replica. Export at least every 30 seconds and synchronize host clocks.
+
+For an SDK running on the Compose host, configure these variables before starting it. The SDK appends `/v1/metrics` to the base URL.
+
+```sh
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20${RESOLVEX_OTLP_TOKEN}"
+export OTEL_METRIC_EXPORT_INTERVAL=30000
+export OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=cumulative
+```
+
+For an application container, join the approved private ingress network and use the Collector's service hostname instead of loopback.
+
+Open the service detail page after several scrape intervals. The traffic panel shows requests, 5xx responses and histogram-derived p95 latency over five minutes. Samples older than 90 seconds are stale. The dashboard thresholds are at least 5% 5xx on at least 100 requests in five minutes and p95 above 1,000 ms. Synthetic probe failures and real-request 5xx rates measure separate signals. An empty traffic panel can persist through the first few intervals while Prometheus collects enough cumulative samples.
+
+### Route alerts to the service
+
+The bundled rules fire when a probe fails for two minutes or when the five-minute 5xx rate is at least 5% on at least 100 requests for two minutes. Alertmanager starts with an empty receiver. To deliver firing and resolved signals, create a service webhook key in ResolveX and store its value in a file readable by the Alertmanager container. Update `observability/alertmanager.example.yml` with the actual IDs, copy it to `observability/alertmanager.yml`, and mount the key at the configured `credentials_file` path. Use a distinct route, receiver and key for each service. Unmatched alerts stay in Alertmanager. A local Compose override can add the secret file mount.
+
+```yaml
+services:
+  alertmanager:
+    volumes:
+      - /absolute/path/to/service-42-key:/run/secrets/resolvex_service_42:ro
+```
+
+Keep key files outside the repository. Add that override as the final `-f` argument and restart the stack. The webhook accepts an Alertmanager group for one service per request. Leave `send_resolved: true` to forward resolution events. See [Alertmanager webhook behavior](ALERTMANAGER.md).
+
+### Forward traces to an external backend
+
+Set `RESOLVEX_TRACES_ENDPOINT` to the backend's HTTPS OTLP base URL and optionally set `RESOLVEX_TRACES_AUTHORIZATION` to the full header value, such as `Bearer <token>`. Add `-f docker-compose.observability-traces.yml` after the main monitoring override. The Collector forwards trace exports from the same authenticated receiver. For example, set `TRACE_URL_TEMPLATE=https://traces.example.com/services/{companyId}/{serviceId}` to link the service page to its trace view. Adjust the URL to your backend's supported filters. Enable the SDK's trace exporter only when a trace pipeline is configured.
+
+### Validate configuration
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.observability.yml config --quiet
+docker compose -f docker-compose.yml -f docker-compose.observability.yml run --rm \
+  --entrypoint /bin/promtool prometheus check config /etc/prometheus/prometheus.yml
+docker compose -f docker-compose.yml -f docker-compose.observability.yml run --rm \
+  --entrypoint /bin/amtool alertmanager check-config /etc/alertmanager/alertmanager.yml
+docker compose -f docker-compose.yml -f docker-compose.observability.yml run --rm \
+  otel-collector validate --config=/etc/otelcol-contrib/config.yaml
+```

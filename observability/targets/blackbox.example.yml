@@ -1,0 +1,12 @@
+- targets: [https://example.com/]
+  labels:
+    resolvex_company_id: "7"
+    resolvex_service_id: "42"
+    location: local
+# Add another target group for an independently deployed, privately reachable exporter.
+# - targets: [https://example.com/]
+#   labels:
+#     resolvex_company_id: "7"
+#     resolvex_service_id: "42"
+#     location: eu-west
+#     __probe_exporter: blackbox-eu.internal:9115

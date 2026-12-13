@@ -4,8 +4,7 @@ import { decryptSecret } from '../../lib/crypto.js';
 import { log } from '../../lib/logger.js';
 import { safeRequest, UnsafeTargetError } from '../../lib/safe-http.js';
 import { activeMaintenanceFor } from '../incident-engine/maintenance.js';
-import { openOrAttachIncident, recordRecovery } from '../incident-engine/lifecycle.js';
-import { emitEvent } from '../integrations/webhooks.js';
+import { openOrAttachIncident, refreshServiceHealth } from '../incident-engine/lifecycle.js';
 import type { IncidentSeverityValue } from '../incident-engine/types.js';
 
 export type Assertion =
@@ -122,20 +121,6 @@ export async function performCheck(monitor: NonNullable<MonitorRow>): Promise<Ch
   return last;
 }
 
-/** Recompute a service's health from its monitors (worst wins). */
-async function refreshServiceHealth(serviceId: number): Promise<string | null> {
-  const monitors = await db.orm.public.Monitor.where({ serviceId, enabled: true }).all();
-  if (monitors.length === 0) return null;
-  const order = ['down', 'degraded', 'maintenance', 'pending', 'healthy', 'unknown'];
-  const worst = monitors.map((m) => m.status).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] ?? 'pending';
-  const service = await db.orm.public.Service.where({ id: serviceId }).first();
-  if (service && service.healthStatus !== worst) {
-    await db.orm.public.Service.where({ id: serviceId }).update({ healthStatus: worst as never });
-    await emitEvent(service.companyId, 'service.health_changed', { service: { id: service.id, name: service.name, healthStatus: worst, previous: service.healthStatus } });
-  }
-  return worst;
-}
-
 /** Run a check and advance the monitor's state machine (thresholds, incidents, recovery). */
 export async function runMonitor(monitorId: number): Promise<void> {
   const monitor = await loadMonitor(monitorId);
@@ -159,7 +144,7 @@ export async function runMonitor(monitorId: number): Promise<void> {
 
   const failing = outcome.status === 'down';
   const failures = failing ? monitor.consecutiveFailures + 1 : 0;
-  const successes = failing ? 0 : monitor.consecutiveSuccesses + 1;
+  const successes = outcome.status === 'healthy' ? monitor.consecutiveSuccesses + 1 : 0;
   let status = monitor.status as string;
 
   if (maintenance) {
@@ -184,7 +169,7 @@ export async function runMonitor(monitorId: number): Promise<void> {
     nextCheckAt: new Date(now.getTime() + monitor.intervalSeconds * 1000).toISOString(),
     lockedUntil: null,
   });
-  await refreshServiceHealth(monitor.serviceId);
+  await refreshServiceHealth(monitor.companyId, monitor.serviceId, !maintenance && status === 'healthy');
 
   const service = await db.orm.public.Service.where({ id: monitor.serviceId }).first();
   if (!service) return;
@@ -204,13 +189,6 @@ export async function runMonitor(monitorId: number): Promise<void> {
         autoCreateTask: monitor.autoCreateTask,
       });
     }
-  }
-  if (monitor.status === 'down' && status !== 'down' && !maintenance) {
-    await recordRecovery(
-      monitor.companyId,
-      service.id,
-      `Monitor "${monitor.name}" recovered: ${monitor.recoveryThreshold} consecutive successful checks (last ${outcome.latencyMs ?? '?'}ms, HTTP ${outcome.statusCode ?? '?'})`,
-    );
   }
 }
 

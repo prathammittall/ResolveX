@@ -1,0 +1,56 @@
+name: Observability configuration
+on:
+  push:
+    paths:
+      - 'docker-compose*.yml'
+      - 'observability/**'
+      - '.github/workflows/observability-config.yml'
+  pull_request:
+    paths:
+      - 'docker-compose*.yml'
+      - 'observability/**'
+      - '.github/workflows/observability-config.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      POSTGRES_PASSWORD: unused-ci-password
+      JWT_ACCESS_SECRET: unused-ci-access-secret-at-least-32-characters
+      JWT_REFRESH_SECRET: unused-ci-refresh-secret-at-least-32-characters
+      SECRETS_ENCRYPTION_KEY: unused-ci-encryption-key-at-least-32-characters
+      RESOLVEX_OTLP_TOKEN: unused-ci-otel-token
+      RESOLVEX_TRACES_ENDPOINT: https://traces.example.invalid
+      RESOLVEX_TRACES_AUTHORIZATION: Bearer unused-ci-traces-token
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate Compose and component configurations
+        shell: bash
+        run: |
+          compose=(docker compose -f docker-compose.yml -f docker-compose.observability.yml)
+          traces=("${compose[@]}" -f docker-compose.observability-traces.yml)
+
+          "${compose[@]}" config --quiet
+          "${traces[@]}" config --quiet
+
+          "${compose[@]}" run --rm --no-deps -T --entrypoint /bin/promtool \
+            prometheus check config /etc/prometheus/prometheus.yml
+          "${compose[@]}" run --rm --no-deps -T \
+            blackbox --config.file=/etc/blackbox/blackbox.yml --config.check
+          "${compose[@]}" run --rm --no-deps -T --entrypoint /bin/amtool \
+            alertmanager check-config /etc/alertmanager/alertmanager.yml
+          printf "%s\n" unused-ci-webhook-key > "${RUNNER_TEMP}/resolvex_service_42"
+          "${compose[@]}" run --rm --no-deps -T --entrypoint /bin/amtool \
+            --volume "${PWD}/observability/alertmanager.example.yml:/etc/alertmanager/example.yml:ro" \
+            --volume "${RUNNER_TEMP}/resolvex_service_42:/run/secrets/resolvex_service_42:ro" \
+            alertmanager check-config /etc/alertmanager/example.yml
+          "${compose[@]}" run --rm --no-deps -T \
+            otel-collector validate --config=/etc/otelcol-contrib/config.yaml
+          "${traces[@]}" run --rm --no-deps -T \
+            otel-collector validate --config=/etc/otelcol-contrib/config.yaml \
+              --config=/etc/otelcol-contrib/traces.yaml

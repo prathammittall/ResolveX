@@ -11,6 +11,7 @@ import type { IncidentSeverity, IncidentStatus, ServiceHealthStatus, ServiceItem
 import { EmptyState, ErrorBanner, HealthBadge, MetricCard, SectionCard, SeverityBadge, StatusBadge, cn, formatDateTime, timeAgo } from '../../_components/ui';
 import { Button, Field, LineChart, Modal, PageHeader, Pill, Select, Skeleton, SkeletonRows, Tabs, UptimeBars, pct, useApi, useConfirm, useToast } from '../../_components/kit';
 import WebhookKeysModal from '../WebhookKeysModal';
+import { ServiceTelemetry } from './ServiceTelemetry';
 import { CRITICALITY_TONE, SERVICE_TYPE_LABEL, ServiceFormModal, cap, type ProjectLite } from '../ServiceFormModal';
 import { MonitorFormModal, type CheckStats, type Monitor, type SeriesPoint } from '../../monitors/MonitorForm';
 import { DEPLOY_STATUS_TONE, RecordDeploymentModal, commitHref, type Deployment } from '../../deployments/RecordDeploymentModal';
@@ -204,6 +205,8 @@ export default function ServiceOverviewPage() {
           </div>
         </SectionCard>
       </div>
+
+      <ServiceTelemetry key={service.id} serviceId={service.id} />
 
       <SectionCard
         title="Response time"

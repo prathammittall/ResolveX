@@ -1,0 +1,21 @@
+route:
+  receiver: unconfigured
+  group_by: [resolvex_company_id, resolvex_service_id, alertname, location, instance]
+  group_wait: 30s
+  group_interval: 1m
+  repeat_interval: 4h
+  routes:
+    - receiver: resolvex-service-42
+      matchers:
+        - 'resolvex_company_id = "7"'
+        - 'resolvex_service_id = "42"'
+receivers:
+  - name: unconfigured
+  - name: resolvex-service-42
+    webhook_configs:
+      - url: http://api:3000/api/webhooks/alertmanager
+        send_resolved: true
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /run/secrets/resolvex_service_42

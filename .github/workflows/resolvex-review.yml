@@ -9,6 +9,18 @@ jobs:
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci-postgres
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://app_user:ci-app@127.0.0.1:5432/resolvex_test
+      JWT_ACCESS_SECRET: ci-only-access-secret-for-disposable-server
+      JWT_REFRESH_SECRET: ci-only-refresh-secret-for-disposable-server
+      SECRETS_ENCRYPTION_KEY: ci-only-encryption-secret-for-disposable-server
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,7 +32,14 @@ jobs:
       - run: npm ci
       - run: npm run check-types --workspace=server
       - run: npm run check-types --workspace=web
-      - run: npm exec -- vitest run apps/server/src/services/integrations/actions.test.ts
+      - name: Create a non-superuser database owner for tenant isolation tests
+        env:
+          PGPASSWORD: ci-postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -c "CREATE ROLE app_user LOGIN PASSWORD 'ci-app'"
+          createdb -h 127.0.0.1 -U postgres -O app_user resolvex_test
+      - run: npm run db:migrate --workspace=server
+      - run: npm test --workspace=server
   dependencies:
     runs-on: ubuntu-latest
     timeout-minutes: 15

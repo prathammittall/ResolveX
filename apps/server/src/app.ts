@@ -5,6 +5,7 @@ import { ipAndEmailKey, rateLimit, type RateLimitRule } from './rate-limit.js';
 import { authRouter } from './services/auth/index.js';
 import { dashboardRouter } from './services/api/index.js';
 import { processAlertWebhook, isAlertProcessingError, type AlertErrorBody } from './services/incident-engine/index.js';
+import { processAlertmanagerWebhook } from './services/integrations/alertmanager.js';
 import { afterIncidentOpened } from './services/incident-engine/lifecycle.js';
 import { publicRoutes } from './services/api/public-routes.js';
 import { db } from './prisma/db.js';
@@ -159,7 +160,7 @@ export function createApp(
   app.post(REFRESH_PATHS, rateLimit('refresh', limits.refresh, ip).middleware);
   app.post(OTP_PATHS, rateLimit('otp', limits.otp, ip).middleware);
   app.post(['/api/auth/forgot-password', '/api/auth/reset-password', '/auth/forgot-password', '/auth/reset-password', '/api/auth/verify-email', '/api/auth/verify-email/request'], rateLimit('recovery', limits.otp, ip).middleware);
-  app.post(['/api/webhooks/alerts', '/webhooks/alerts', '/api/webhooks/deployments', '/api/webhooks/github'], rateLimit('webhook', limits.webhook, ip).middleware);
+  app.post(['/api/webhooks/alerts', '/webhooks/alerts', '/api/webhooks/deployments', '/api/webhooks/github', '/api/webhooks/alertmanager'], rateLimit('webhook', limits.webhook, ip).middleware);
   // Everything else under /api (auth routes and the webhook are limited above and skipped here).
   const apiLimiter = rateLimit('api', limits.api, ip).middleware;
   app.use('/api', (req, res, next) =>
@@ -232,6 +233,28 @@ export function createApp(
       }
       console.error('[webhooks/alerts] unexpected error:', error instanceof Error ? error.name : 'unknown');
       res.status(500).json(errorBody('INTERNAL', 'Failed to process alert'));
+    }
+  });
+
+  app.post('/api/webhooks/alertmanager', async (req, res) => {
+    try {
+      const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+      const results = await processAlertmanagerWebhook({
+        rawBody,
+        headers: { authorization: req.get('authorization') ?? null },
+      }, (result) => {
+        if (result.outcome === 'incident_created' && result.incidentId) {
+          void afterIncidentOpened(result.incidentId).catch(() => undefined);
+        }
+      });
+      res.status(200).json({ ok: true, results });
+    } catch (error) {
+      if (isAlertProcessingError(error)) {
+        res.status(error.status).json(errorBody(error.code, error.message));
+        return;
+      }
+      console.error('[webhooks/alertmanager] unexpected error:', error instanceof Error ? error.name : 'unknown');
+      res.status(500).json(errorBody('INTERNAL', 'Failed to process alerts'));
     }
   });
 

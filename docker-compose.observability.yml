@@ -1,0 +1,69 @@
+# Add to docker-compose.yml with a second -f argument.
+services:
+  api:
+    environment:
+      PROMETHEUS_URL: http://prometheus:9090
+    networks: [default, observability_api]
+
+  worker:
+    environment:
+      PROMETHEUS_URL: http://prometheus:9090
+    networks: [default, observability_api]
+
+  prometheus:
+    image: prom/prometheus:v3.13.7
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./observability/targets:/etc/prometheus/targets:ro
+      - prometheus_data:/prometheus
+    networks: [observability_api, observability_scrape]
+
+  blackbox:
+    image: prom/blackbox-exporter:v0.30.0
+    restart: unless-stopped
+    command: [--config.file=/etc/blackbox/blackbox.yml]
+    volumes:
+      - ./observability/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    networks: [observability_scrape, probe_egress]
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    restart: unless-stopped
+    command: [--config=/etc/otelcol-contrib/config.yaml]
+    environment:
+      RESOLVEX_OTLP_TOKEN: ${RESOLVEX_OTLP_TOKEN:?set a dedicated RESOLVEX_OTLP_TOKEN}
+    volumes:
+      - ./observability/otel-collector.yml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "127.0.0.1:4318:4318"
+    networks: [observability_scrape, otlp_ingress]
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --cluster.listen-address=
+    volumes:
+      - ./observability/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    networks: [observability_api]
+
+networks:
+  observability_api:
+    internal: true
+  observability_scrape:
+    internal: true
+  probe_egress:
+  otlp_ingress:
+
+volumes:
+  prometheus_data:
+  alertmanager_data:

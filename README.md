@@ -106,6 +106,7 @@ cp .env.compose.example .env    # set passwords and secrets
 docker compose up -d --build    # postgres → migrate → api + worker → web
 ```
 - Web: http://localhost:3001 · API liveness `/health`, readiness `/ready` · worker liveness on `WORKER_HEALTH_PORT`.
+- Optional Prometheus, Blackbox Exporter, OpenTelemetry and Alertmanager setup is documented in [Service monitoring](docs/SERVICE_MONITORING.md#enable-the-observability-stack).
 - Every environment variable is documented in `apps/server/.env.example`.
 
 ### Processes

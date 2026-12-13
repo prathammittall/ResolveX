@@ -1,3 +1,4 @@
+import { serviceTelemetry } from '../../monitoring/assessment.js';
 import { z } from 'zod';
 import { and } from '@prisma/orm-postgres/orm-client';
 import { db } from '../../../prisma/db.js';
@@ -184,11 +185,13 @@ export async function opsRoutes(ctx: RouteContext): Promise<Response | null> {
   }
 
   // ================= Service overview, dependencies, map, maintenance status =================
-  if (seg[0] === 'services' && seg[1] && ['overview', 'dependencies', 'metrics'].includes(seg[2] ?? '')) {
+  if (seg[0] === 'services' && seg[1] && ['overview', 'dependencies', 'metrics', 'telemetry'].includes(seg[2] ?? '')) {
     const id = intParam(seg[1], 'Service');
     const service = await serviceOf(companyId, id);
     if (method === 'GET') ctx.need('services:read');
     else ctx.need('services:manage');
+
+    if (seg[2] === 'telemetry' && method === 'GET') return ok(await serviceTelemetry(companyId, id));
 
     if (seg[2] === 'metrics' && method === 'GET') {
       const hours = Math.min(Math.max(Number(searchParams.get('hours')) || 24, 1), 24 * 30);
