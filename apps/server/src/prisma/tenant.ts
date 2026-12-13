@@ -48,12 +48,12 @@ export async function applyContext(tx: TenantTx, context: TenantContext): Promis
  * nothing instead of leaking data. Requires the app to connect as a role that is neither a
  * superuser nor BYPASSRLS.
  */
-export async function withContext<T>(context: TenantContext, fn: (tx: TenantTx) => Promise<T>): Promise<T> {
+export async function withContext<T>(context: TenantContext, fn: (tx: TenantTx) => PromiseLike<T>): Promise<T> {
   return db.transaction(async (tx) => {
     await applyContext(tx, context);
     return fn(tx);
   });
 }
 
-export const withTenant = <T>(orgId: string, fn: (tx: TenantTx) => Promise<T>): Promise<T> =>
+export const withTenant = <T>(orgId: string, fn: (tx: TenantTx) => PromiseLike<T>): Promise<T> =>
   withContext({ orgId }, fn);

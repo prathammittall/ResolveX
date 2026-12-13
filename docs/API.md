@@ -134,3 +134,5 @@ Under /api/integrations/github/repositories/:id/actions, GET accepts page and fa
 Review and merge setup PRs. Dependency checks use Trivy on supported files, including weekly scans. The other templates use Node 24, npm ci and root scripts. Adapt PRs for other stacks or required test services. A push can run the proposed workflow on its setup branch. Workflow toggles affect GitHub immediately. ResolveX does not deploy application code automatically.
 
 Verify by dispatching a workflow on a test branch. Compare the run and job IDs in GitHub deliveries with Activity, confirm that one failed run generates a notification, and rerun it to check attempt history. Inspect the GitHub run log for detailed scanner findings.
+
+See [Service health monitoring and integration](SERVICE_MONITORING.md) for the current probe and alert integration examples and the proposed metrics webhook contract.

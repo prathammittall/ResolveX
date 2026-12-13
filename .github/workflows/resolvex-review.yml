@@ -18,7 +18,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm exec -- tsc -p apps/web --noEmit
+      - run: npm run check-types --workspace=server
+      - run: npm run check-types --workspace=web
       - run: npm exec -- vitest run apps/server/src/services/integrations/actions.test.ts
   dependencies:
     runs-on: ubuntu-latest
