@@ -29,6 +29,20 @@ A TCP connection tells us the listener responds. A valid TLS handshake tells us 
 
 Use the existing destination validation for network probes. Add phase timing to the actual request path where possible so the DNS resolution, connection and request describe the same attempt. Record skipped phases as absent, for example TLS on plain HTTP. Keep both the latest state and history. A probe from a second region can help distinguish regional reachability from a broad outage. For a private service, use an approved runner in the service network.
 
+## Monitor presets
+
+In ResolveX, open **Monitors → New monitor**, choose a preset, enter the service base URL and click **Apply preset**. Review the generated URL, add authentication headers if needed, and click **Test** before saving.
+
+| Preset | Suggested endpoint | Passing response |
+|---|---|---|
+| Spring Boot Actuator readiness | `/actuator/health/readiness` | HTTP 200 and JSON `status: UP` |
+| Spring Boot Actuator overall health | `/actuator/health` | HTTP 200 and JSON `status: UP` |
+| NestJS Terminus | `/health` | HTTP 200 and JSON `status: ok` |
+| ASP.NET Core | `/health/ready` | HTTP 200 |
+| Custom readiness (FastAPI, Express, Django or Go) | `/readyz` | HTTP 200, with optional body assertions |
+
+These paths are editable. Each service must expose the chosen endpoint, and Spring Boot must enable readiness probes for its readiness group. The presets create ordinary HTTP monitors, so the same failure thresholds, incident workflow and recovery checks apply. Configure OTLP instrumentation and external probes independently when you also want real request metrics and network phase timings.
+
 ## Pull integration available today
 
 Configure a ResolveX HTTP monitor for `GET /resolvex/ready`, expect HTTP 200, and add a JSON equality assertion for `$.status` equal to `ready`. Require a short timeout. Keep this endpoint small. Return HTTP 503 when a critical dependency fails and expose only coarse dependency states. A separate process-only liveness check can report whether the application is running.

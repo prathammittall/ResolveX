@@ -69,6 +69,14 @@ export type ServiceOption = { id: number; name: string; environment?: string };
 
 type TestResult = { status: ServiceHealthStatus; statusCode: number | null; latencyMs: number | null; error: string | null; attempt?: number };
 
+const MONITOR_PRESETS = [
+  { label: 'Spring Boot Actuator · readiness', path: '/actuator/health/readiness', healthy: 'UP', hint: 'Enable Actuator readiness probes and include the dependencies required to serve traffic.' },
+  { label: 'Spring Boot Actuator · overall health', path: '/actuator/health', healthy: 'UP', hint: 'Use the Actuator health endpoint exposed by your service.' },
+  { label: 'NestJS Terminus · health', path: '/health', healthy: 'ok', hint: 'Point this at the health controller configured in your NestJS service.' },
+  { label: 'ASP.NET Core · readiness', path: '/health/ready', healthy: null, hint: 'Use the path mapped by your app with MapHealthChecks.' },
+  { label: 'FastAPI, Express, Django or Go · custom readiness', path: '/readyz', healthy: null, hint: 'Use your application’s readiness route. Add a JSON assertion if it returns a health field.' },
+];
+
 type HeaderRow = { key: string; value: string };
 type FormState = {
   serviceId: string;
@@ -193,6 +201,10 @@ export function MonitorFormModal({ open, monitor, services, defaultServiceId, on
   const [f, setF] = useState<FormState>(() => initial(monitor, defaultServiceId));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const [presetIndex, setPresetIndex] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [presetError, setPresetError] = useState('');
+  const preset = presetIndex === '' ? undefined : MONITOR_PRESETS[Number(presetIndex)];
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<{ result?: TestResult; error?: string } | null>(null);
@@ -200,6 +212,9 @@ export function MonitorFormModal({ open, monitor, services, defaultServiceId, on
   useEffect(() => {
     if (open) {
       setF(initial(monitor, defaultServiceId));
+      setPresetIndex('');
+      setBaseUrl('');
+      setPresetError('');
       setErrors({});
       setFormError(null);
       setTest(null);
@@ -208,6 +223,32 @@ export function MonitorFormModal({ open, monitor, services, defaultServiceId, on
 
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setF((s) => ({ ...s, [k]: v }));
   const setAssertion = (i: number, a: Assertion) => setF((s) => ({ ...s, assertions: s.assertions.map((x, j) => (j === i ? a : x)) }));
+
+  function applyPreset() {
+    if (!preset) return;
+    let url: URL;
+    try {
+      url = new URL(baseUrl.trim());
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+        throw new Error('Invalid base URL');
+      }
+    } catch {
+      setPresetError('Enter an HTTP or HTTPS base URL without credentials, a query or a fragment.');
+      return;
+    }
+    url.pathname = url.pathname.replace(/\/+$/, '') + preset.path;
+    setF(s => ({
+      ...s,
+      url: url.href,
+      name: s.name || preset.label,
+      method: 'GET',
+      expectedStatusCodes: '200',
+      assertions: preset.healthy === null ? [] : [{ type: 'json_path_equals', path: 'status', value: preset.healthy }],
+    }));
+    setPresetError('');
+    setErrors({});
+    setTest(null);
+  }
 
   async function save(ev: React.FormEvent) {
     ev.preventDefault();
@@ -284,6 +325,24 @@ export function MonitorFormModal({ open, monitor, services, defaultServiceId, on
               <p className="mt-1 text-xs text-[#5f6b64]">Saved header values are not sent in tests. Replace headers to test with them.</p>
             )}
           </div>
+        )}
+        {!monitor && (
+          <fieldset className="space-y-3 rounded-xl border border-[#dfdbcc] p-3">
+            <legend className="px-1 text-xs font-bold uppercase tracking-wide text-[#5f6b64]">Monitor preset</legend>
+            <Select aria-label="Monitor preset" value={presetIndex} onChange={e => { setPresetIndex(e.target.value); setPresetError(''); }}>
+              <option value="">Custom HTTP monitor</option>
+              {MONITOR_PRESETS.map((item, index) => <option key={item.label} value={index}>{item.label}</option>)}
+            </Select>
+            {preset && (
+              <>
+                <Field label="Service base URL" hint={preset.hint} error={presetError}>
+                  <Input value={baseUrl} onChange={e => setBaseUrl(e.target.value)} placeholder="https://api.example.com" maxLength={1900} />
+                </Field>
+                <Button type="button" variant="secondary" size="sm" onClick={applyPreset}>Apply preset</Button>
+                <p className="text-xs text-[#5f6b64]">Fills the endpoint, method, expected status and assertions. Review the fields below and use Test before saving.</p>
+              </>
+            )}
+          </fieldset>
         )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Service" error={errors.serviceId} hint={monitor ? 'A monitor cannot be moved to another service.' : undefined}>
