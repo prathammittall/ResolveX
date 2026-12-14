@@ -162,9 +162,13 @@ export async function integrationRoutes(ctx: RouteContext): Promise<Response | n
         const actions = githubActions(repo.fullName, decryptSecret(conn.accessTokenEncrypted));
         if (method === 'GET') {
           if (seg[5] === 'workflows') return ok({ workflows: await actions.workflows() });
+          if (seg[5] === 'vulnerabilities') {
+            const after = searchParams.get('after');
+            if (after && after.length > 1000) throw badRequest('Invalid cursor');
+            return ok(await actions.vulnerabilities(after || undefined));
+          }
           const page = Number(searchParams.get('page') || 1);
           if (!Number.isSafeInteger(page) || page < 1) throw badRequest('Invalid page');
-          if (seg[5] === 'vulnerabilities') return ok({ alerts: await actions.vulnerabilities(page) });
           return ok(await actions.runs(page, searchParams.get('failed') === '1'));
         }
         if (method !== 'POST' || seg.length !== 5) throw badRequest('Unsupported Actions request');

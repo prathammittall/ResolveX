@@ -14,9 +14,10 @@ type Advisory = {
   fix: string | null;
 };
 export function Vulnerabilities({ repo, onClose }: { repo: { id: number; fullName: string }; onClose: () => void }) {
-  const [page, setPage] = useState(1);
-  const { data, error, loading, reload } = useApi<{ alerts: Advisory[] }>(
-    `/api/integrations/github/repositories/${repo.id}/actions/vulnerabilities?page=${page}`,
+  const [cursors, setCursors] = useState<string[]>(['']);
+  const cursor = cursors[cursors.length - 1];
+  const { data, error, loading, reload } = useApi<{ alerts: Advisory[]; next: string | null }>(
+    `/api/integrations/github/repositories/${repo.id}/actions/vulnerabilities${cursor ? '?after=' + encodeURIComponent(cursor) : ''}`,
   );
   return (
     <Modal open wide onClose={onClose} title={'Open Dependabot alerts · ' + repo.fullName}>
@@ -51,7 +52,7 @@ export function Vulnerabilities({ repo, onClose }: { repo: { id: number; fullNam
           ))
         )}
         <div className="flex items-center justify-between">
-          <Button size="sm" disabled={loading || page === 1} onClick={() => setPage(page - 1)}>
+          <Button size="sm" disabled={loading || cursors.length === 1} onClick={() => setCursors(cursors.slice(0, -1))}>
             Previous
           </Button>
           <Button size="sm" variant="secondary" onClick={reload}>
@@ -59,8 +60,8 @@ export function Vulnerabilities({ repo, onClose }: { repo: { id: number; fullNam
           </Button>
           <Button
             size="sm"
-            disabled={loading || !!error || data?.alerts.length !== 25}
-            onClick={() => setPage(page + 1)}
+            disabled={loading || !!error || !data?.next}
+            onClick={() => data?.next && setCursors([...cursors, data.next])}
           >
             Next
           </Button>

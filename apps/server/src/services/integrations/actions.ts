@@ -77,7 +77,7 @@ type Run = {
 };
 export function githubActions(fullName: string, token: string) {
   if (!/^[\w-]+\/[\w.-]+$/.test(fullName) || /\/(\.|\.\.)$/.test(fullName)) throw badRequest('Invalid repository');
-  async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  async function request<T>(path: string, method = 'GET', body?: unknown, onResponse?: (response: Response) => void): Promise<T> {
     const res = await fetch('https://api.github.com/repos/' + fullName + path, {
       method,
       redirect: 'error',
@@ -101,6 +101,7 @@ export function githubActions(fullName: string, token: string) {
         502,
       );
     }
+    onResponse?.(res);
     return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
   }
 
@@ -145,17 +146,22 @@ export function githubActions(fullName: string, token: string) {
   return {
     workflows,
     install,
-    async vulnerabilities(page: number) {
+    async vulnerabilities(after?: string) {
+      let next: string | null = null;
       const alerts = await request<Array<{
         number: number; html_url: string; dependency: { package: { name: string }; manifest_path: string };
         security_advisory: { cve_id: string | null; ghsa_id: string; severity: string; summary: string };
         security_vulnerability?: { first_patched_version?: { identifier: string } | null };
-      }>>('/dependabot/alerts?state=open&per_page=25&page=' + page);
-      return alerts.map(a => ({
+      }>>('/dependabot/alerts?state=open&per_page=25' + (after ? '&after=' + encodeURIComponent(after) : ''), 'GET', undefined, response => {
+        const link = response.headers.get('link');
+        const match = link?.split(',').find(part => /rel="next"/.test(part))?.match(/<([^>]+)>/);
+        if (match?.[1]) { try { next = new URL(match[1]).searchParams.get('after'); } catch { next = null; } }
+      });
+      return { alerts: alerts.map(a => ({
         number: a.number, url: a.html_url, package: a.dependency.package.name, manifest: a.dependency.manifest_path,
         advisory: a.security_advisory.cve_id ?? a.security_advisory.ghsa_id, severity: a.security_advisory.severity,
         summary: a.security_advisory.summary, fix: a.security_vulnerability?.first_patched_version?.identifier ?? null,
-      }));
+      })), next };
     },
     async runs(page: number, failed: boolean) {
       const result = await request<{ workflow_runs: Run[]; total_count: number }>(

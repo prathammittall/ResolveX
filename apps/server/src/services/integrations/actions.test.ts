@@ -115,7 +115,7 @@ it('separates live Dependabot findings from unavailable security data', async ()
   }])).mockResolvedValueOnce(Response.json({message:'Unavailable'},{status:403}));
   vi.stubGlobal('fetch',request);
   const actions = githubActions('org/repo','token');
-  expect(await actions.vulnerabilities(2)).toMatchObject([{advisory:'GHSA-example',package:'sample',fix:'1.2.3'}]);
-  expect(request.mock.calls[0]?.[0]).toContain('state=open&per_page=25&page=2');
-  await expect(actions.vulnerabilities(1)).rejects.toThrow('403');
+  expect(await actions.vulnerabilities('cursor')).toMatchObject({alerts:[{advisory:'GHSA-example',package:'sample',fix:'1.2.3'}]});
+  expect(request.mock.calls[0]?.[0]).toContain('state=open&per_page=25&after=cursor');
+  await expect(actions.vulnerabilities()).rejects.toThrow('403');
 });
