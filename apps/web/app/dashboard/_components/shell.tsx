@@ -3,65 +3,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, Bell, CheckCheck, FileText, FolderKanban, Laptop, Moon, Search, Server, Sun, Ticket, User, MessageSquare, CornerDownLeft, Clock } from 'lucide-react';
+import { AlertTriangle, Bell, CheckCheck, FileText, FolderKanban, Search, Server, Ticket, User, MessageSquare, CornerDownLeft, Clock } from 'lucide-react';
 import { api } from '../../../lib/api';
 import { cn, timeAgo } from './ui';
 
-// ============ Theme ============
-export type ThemePref = 'light' | 'dark' | 'system';
-function applyTheme(pref: ThemePref) {
-  const dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-}
-export function useTheme() {
-  const [pref, setPref] = useState<ThemePref>('light');
-  useEffect(() => {
-    let saved: ThemePref = 'light';
-    try {
-      const stored = localStorage.getItem('rx-theme');
-      if (stored === 'dark') {
-        saved = 'dark';
-      } else {
-        saved = 'light';
-        localStorage.setItem('rx-theme', 'light');
-      }
-    } catch {}
-    setPref(saved);
-    applyTheme(saved);
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = () => {
-      let cur: ThemePref = 'light';
-      try {
-        cur = (localStorage.getItem('rx-theme') as ThemePref) || 'light';
-      } catch {}
-      if (cur === 'system') applyTheme('system');
-    };
-    mq.addEventListener('change', onChange);
-    return () => {
-      mq.removeEventListener('change', onChange);
-      // Leaving the dashboard: marketing pages are light-only.
-      delete document.documentElement.dataset.theme;
-    };
-  }, []);
-  const set = (p: ThemePref) => {
-    setPref(p);
-    try {
-      localStorage.setItem('rx-theme', p);
-    } catch {}
-    applyTheme(p);
-  };
-  return { pref, set };
-}
-
-export function ThemeToggle({ pref, onChange }: { pref: ThemePref; onChange: (p: ThemePref) => void }) {
-  const next: Record<ThemePref, ThemePref> = { light: 'dark', dark: 'system', system: 'light' };
-  const Icon = pref === 'light' ? Sun : pref === 'dark' ? Moon : Laptop;
-  return (
-    <button onClick={() => onChange(next[pref])} title={`Theme: ${pref} (click to change)`} aria-label={`Theme: ${pref}`} className="rounded-xl p-2 text-[#3d4a42] transition hover:bg-[#eeebe0]">
-      <Icon className="h-4.5 w-4.5" />
-    </button>
-  );
-}
+export { useTheme, ThemeToggle } from '../../../lib/theme';
+export type { ThemePref } from '../../../lib/theme';
 
 // ============ Notifications dropdown ============
 type NotificationRow = { id: number; type: string; title: string; body: string | null; link: string | null; readAt: string | null; createdAt: string };
