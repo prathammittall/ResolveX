@@ -1,0 +1,44 @@
+[
+  {
+    "id": "column.public.MonitorCheck.actuator",
+    "label": "Add column \"actuator\" to \"MonitorCheck\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "actuator",
+        "table": "MonitorCheck"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"actuator\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "MonitorCheck",
+          "actuator"
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"actuator\"",
+        "sql": "ALTER TABLE \"public\".\"MonitorCheck\" ADD COLUMN \"actuator\" jsonb"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"actuator\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "MonitorCheck",
+          "actuator"
+        ]
+      }
+    ]
+  }
+]

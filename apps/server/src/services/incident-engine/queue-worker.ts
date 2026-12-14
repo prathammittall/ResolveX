@@ -1,3 +1,4 @@
+import { and } from "@prisma/orm-postgres/orm-client";
 import { db as defaultDb } from "../../prisma/db.js";
 import type { IncidentSeverityValue } from "./types.js";
 import { sendNotification } from "./notifications.js";
@@ -7,12 +8,13 @@ type DbClient = typeof defaultDb;
 type Transaction = Parameters<Parameters<DbClient["transaction"]>[0]>[0];
 
 const LOCK_DURATION_MS = 60_000;
+const INCIDENT_JOB_TYPES = ["notify", "escalate"] as const;
 
 type WorkerJob = {
   id: number;
   companyId: number;
   incidentId: number | null;
-  type: "notify" | "escalate";
+  type: (typeof INCIDENT_JOB_TYPES)[number];
   attempts: number;
   payload: unknown;
 };
@@ -35,8 +37,12 @@ async function claimNextJob(
   now: Date,
 ): Promise<WorkerJob | null> {
   const [pending, processing] = await Promise.all([
-    client.orm.public.QueueJob.where({ status: "pending" }).all(),
-    client.orm.public.QueueJob.where({ status: "processing" }).all(),
+    client.orm.public.QueueJob.where((job) =>
+      and(job.status.eq("pending"), job.type.in(INCIDENT_JOB_TYPES)),
+    ).all(),
+    client.orm.public.QueueJob.where((job) =>
+      and(job.status.eq("processing"), job.type.in(INCIDENT_JOB_TYPES)),
+    ).all(),
   ]);
   const candidate = [...pending, ...processing]
     .filter((job) => {
@@ -50,7 +56,7 @@ async function claimNextJob(
     const job = await tx.orm.public.QueueJob.where({ id: candidate.id })
       .forUpdate()
       .first();
-    if (!job) return null;
+    if (!job || (job.type !== "notify" && job.type !== "escalate")) return null;
     const reclaiming =
       job.status === "processing" &&
       job.lockedUntil !== null &&

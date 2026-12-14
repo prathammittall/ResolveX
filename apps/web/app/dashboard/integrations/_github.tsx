@@ -1,5 +1,7 @@
 'use client';
 
+import { Vulnerabilities } from './_vulnerabilities';
+import { ActionsModal } from './_actions';
 import React, { useState } from 'react';
 import { Activity, ExternalLink, GitCommit, GitPullRequest, Plus, Rocket, Trash2, Unplug } from 'lucide-react';
 
@@ -15,7 +17,7 @@ import { EmptyState, ErrorBanner, SectionCard, formatDateTime, timeAgo } from '.
 import { Button, Field, Input, Modal, Pill, Select, SkeletonRows, useApi, useConfirm, useToast } from '../_components/kit';
 import { CopyBox, useProjects, useServices } from '../oncall/_shared';
 
-type Repo = { id: number; fullName: string; projectId: string | null; serviceId: number | null; defaultBranch: string | null; createdAt: string };
+export type Repo = { id: number; fullName: string; projectId: string | null; serviceId: number | null; defaultBranch: string | null; createdAt: string };
 type GitHubState = { configured: boolean; connection: { accountLogin: string; scopes: string | null; createdAt: string } | null; repositories: Repo[]; webhookUrl: string };
 type StoredEvent = { id: number; repository: string; kind: string; externalId: string; title: string; url: string | null; author: string | null; state: string | null; branch: string | null; taskRefs: string[] | null; occurredAt: string };
 type Live =
@@ -28,25 +30,30 @@ function webhookTarget(url: string) {
   return url.startsWith('/') && typeof window !== 'undefined' ? `${window.location.origin}${url}` : url;
 }
 
-function AddRepoModal({ onClose, onAdded }: { onClose: () => void; onAdded: (fullName: string, secret: string) => void }) {
+function AddRepoModal({ connected, linked, onClose, onAdded }: { connected: boolean; linked: Repo[]; onClose: () => void; onAdded: (fullName: string, secret: string) => void }) {
   const toast = useToast();
   const projects = useProjects();
   const services = useServices();
   const [fullName, setFullName] = useState('');
+  const [page, setPage] = useState(1);
+  const available = useApi<{ repositories: Array<{ id: number; fullName: string; private: boolean }>; hasNextPage: boolean }>(
+    connected ? `/api/integrations/github/available-repositories?page=${page}` : null,
+  );
+  const alreadyLinked = new Set(linked.map(repo => repo.fullName.toLowerCase()));
   const [projectId, setProjectId] = useState('');
   const [serviceId, setServiceId] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function save() {
-    const name = fullName.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/\/$/, '');
-    if (!/^[\w.-]+\/[\w.-]+$/.test(name)) return setError('Enter the repository as owner/name, e.g. acme/payments-api.');
+    const name = connected ? fullName : fullName.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/$/, '').replace(/\.git$/, '');
+    if (!name) return;
     setSaving(true);
     setError(null);
     try {
-      const res = await api.post<{ webhookSecret: string }>('/api/integrations/github/repositories', { fullName: name, projectId: projectId || null, serviceId: serviceId ? Number(serviceId) : null });
+      const res = await api.post<{ repository: { fullName: string }; webhookSecret: string }>('/api/integrations/github/repositories', { fullName: name, projectId: projectId || null, serviceId: serviceId ? Number(serviceId) : null });
       toast.success('Repository linked');
-      onAdded(name, res.webhookSecret);
+      onAdded(res.repository.fullName, res.webhookSecret);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not link repository');
@@ -56,17 +63,40 @@ function AddRepoModal({ onClose, onAdded }: { onClose: () => void; onAdded: (ful
   }
 
   return (
-    <Modal open onClose={onClose} title="Link a repository" footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={save} loading={saving}>Link repository</Button></>}>
+    <Modal open onClose={onClose} title="Link a repository" footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={save} loading={saving} disabled={!fullName.trim() || (connected && Boolean(available.loading || available.error))}>Link repository</Button></>}>
       <div className="space-y-4">
         {error && <ErrorBanner message={error} />}
-        <Field label="Repository" hint="owner/name"><Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="acme/payments-api" autoComplete="off" spellCheck={false} /></Field>
+        {connected ? (
+          <Field label="Repository" hint="Choose a repository your connected GitHub account can access.">
+            {available.error && <ErrorBanner message={available.error} />}
+            {available.error && <Button variant="secondary" onClick={available.reload}>Retry</Button>}
+            <Select value={fullName} onChange={e => setFullName(e.target.value)} disabled={available.loading || Boolean(available.error)}>
+              <option value="">{available.loading ? 'Loading repositories…' : available.data?.repositories.length ? 'Select a repository' : 'No repositories available'}</option>
+              {available.data?.repositories.map(repo => {
+                const linked = alreadyLinked.has(repo.fullName.toLowerCase());
+                return <option key={repo.id} value={repo.fullName} disabled={linked}>{repo.fullName}{repo.private ? ' · Private' : ''}{linked ? ' · Linked' : ''}</option>;
+              })}
+            </Select>
+            {(page > 1 || available.data?.hasNextPage) && (
+              <div className="mt-2 flex items-center gap-2">
+                <Button size="sm" variant="secondary" disabled={available.loading || page === 1} onClick={() => { setFullName(''); setPage(page - 1); }}>Previous</Button>
+                <span className="text-xs">Page {page}</span>
+                <Button size="sm" variant="secondary" disabled={available.loading || !available.data?.hasNextPage} onClick={() => { setFullName(''); setPage(page + 1); }}>Next</Button>
+              </div>
+            )}
+          </Field>
+        ) : (
+          <Field label="Public repository" hint="Enter owner/name or the GitHub URL. Connect GitHub to select private repositories.">
+            <Input value={fullName} onChange={e => setFullName(e.target.value)} placeholder="acme/payments-api" autoComplete="off" spellCheck={false} />
+          </Field>
+        )}
         <Field label="Project" hint="Commits and PRs mentioning tickets (e.g. PAY-12) link to them.">
           <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
             <option value="">No project</option>
             {projects.map((p) => <option key={p.id} value={p.id}>{p.key} · {p.name}</option>)}
           </Select>
         </Field>
-        <Field label="Service" hint="Successful deployment_status events are recorded as deployments of this service.">
+        <Field label="Service" hint="Track deployments, default-branch failures and serious security alerts on this service.">
           <Select value={serviceId} onChange={(e) => setServiceId(e.target.value)}>
             <option value="">No service</option>
             {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -77,10 +107,11 @@ function AddRepoModal({ onClose, onAdded }: { onClose: () => void; onAdded: (ful
   );
 }
 
-function ActivityModal({ repo, onClose }: { repo: Repo; onClose: () => void }) {
-  const { data, error, loading } = useApi<{ events: StoredEvent[]; live: Live }>(`/api/integrations/github/repositories/${repo.id}/activity`);
+export function ActivityModal({ repo, onClose }: { repo: Pick<Repo, 'id' | 'fullName'>; onClose: () => void }) {
+  const [offset,setOffset] = useState(0);
+  const { data, error, loading } = useApi<{ events: StoredEvent[]; live: Live }>(`/api/integrations/github/repositories/${repo.id}/activity?offset=${offset}`);
   const live = data?.live ?? null;
-  const KindIcon = ({ kind }: { kind: string }) => (kind === 'pull_request' ? <GitPullRequest className="h-4 w-4 text-[#6d28d9]" /> : kind === 'deployment' ? <Rocket className="h-4 w-4 text-[#0369a1]" /> : <GitCommit className="h-4 w-4 text-[#5f6b64]" />);
+  const KindIcon = ({ kind }: { kind: string }) => (kind === 'pull_request' ? <GitPullRequest className="h-4 w-4 text-[#6d28d9]" /> : kind === "deployment_status" ? <Rocket className="h-4 w-4 text-[#0369a1]" /> : <GitCommit className="h-4 w-4 text-[#5f6b64]" />);
   return (
     <Modal open wide onClose={onClose} title={`Activity · ${repo.fullName}`}>
       {error && <ErrorBanner message={error} />}
@@ -102,6 +133,7 @@ function ActivityModal({ repo, onClose }: { repo: Repo; onClose: () => void }) {
                         {e.url ? <a href={e.url} target="_blank" rel="noopener noreferrer" className="hover:underline">{e.title}</a> : e.title}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#5f6b64]">
+                        <span>{e.kind.replaceAll("_", " ")}</span>
                         {e.author && <span>{e.author}</span>}
                         {e.branch && <span className="font-mono">{e.branch}</span>}
                         {e.state && <Pill>{e.state}</Pill>}
@@ -113,6 +145,10 @@ function ActivityModal({ repo, onClose }: { repo: Repo; onClose: () => void }) {
                 ))}
               </ul>
             )}
+          </div>
+          <div className="flex gap-2">
+            <Button size="sm" disabled={offset===0} onClick={()=>setOffset(offset-30)}>Newer</Button>
+            <Button size="sm" disabled={data.events.length<30} onClick={()=>setOffset(offset+30)}>Older</Button>
           </div>
           <div>
             <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-[#5f6b64]">Live from GitHub</h4>
@@ -169,6 +205,8 @@ export function GitHubTab({ admin }: { admin: boolean }) {
   const [connecting, setConnecting] = useState(false);
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState<{ fullName: string; secret: string } | null>(null);
+  const [actions, setActions] = useState<Repo | null>(null);
+  const [security, setSecurity] = useState<Repo | null>(null);
   const [activity, setActivity] = useState<Repo | null>(null);
 
   async function connect() {
@@ -229,7 +267,7 @@ export function GitHubTab({ admin }: { admin: boolean }) {
               To connect an account, a server administrator must create a GitHub OAuth app and set <code className="font-mono text-xs">GITHUB_CLIENT_ID</code> and <code className="font-mono text-xs">GITHUB_CLIENT_SECRET</code>, with the callback URL{' '}
               <code className="break-all font-mono text-xs">{hookUrl.replace(/\/api\/webhooks\/github$/, '/api/integrations/github/callback')}</code>.
             </p>
-            <p>You can still link repositories below: webhooks work without the OAuth connection; only live commit/PR lookups need it.</p>
+            <p>You can still link repositories below: webhooks work without the OAuth connection; connect to manage checks and see live runs.</p>
           </div>
         ) : data.connection ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -240,6 +278,7 @@ export function GitHubTab({ admin }: { admin: boolean }) {
                 <div className="text-xs text-[#5f6b64]">Since {formatDateTime(data.connection.createdAt)}{data.connection.scopes ? ` · scopes: ${data.connection.scopes}` : ''}</div>
               </div>
             </div>
+            {admin && <Button variant="secondary" onClick={connect} loading={connecting}>Reauthorize GitHub</Button>}
             {admin && <Button variant="secondary" onClick={disconnect}><Unplug className="h-4 w-4" /> Disconnect</Button>}
           </div>
         ) : (
@@ -278,6 +317,8 @@ export function GitHubTab({ admin }: { admin: boolean }) {
                   </Select>
                 </label>
                 <div className="flex gap-1">
+                  {data.connection && <Button size="sm" variant="secondary" onClick={() => setSecurity(r)}>CVEs</Button>}
+                  {data.connection && <Button size="sm" onClick={() => setActions(r)}>Actions</Button>}
                   <Button size="sm" variant="secondary" onClick={() => setActivity(r)}><Activity className="h-3.5 w-3.5" /> Activity</Button>
                   {admin && <button type="button" aria-label={`Unlink ${r.fullName}`} onClick={() => removeRepo(r)} className="rounded-lg p-1.5 text-[#5f6b64] hover:bg-[#fee2e2] hover:text-[#dc2626]"><Trash2 className="h-4 w-4" /></button>}
                 </div>
@@ -287,11 +328,11 @@ export function GitHubTab({ admin }: { admin: boolean }) {
         )}
       </SectionCard>
 
-      {adding && <AddRepoModal onClose={() => setAdding(false)} onAdded={(fullName, secret) => { setAdded({ fullName, secret }); reload(); }} />}
+      {adding && <AddRepoModal connected={Boolean(data.connection)} linked={data.repositories} onClose={() => setAdding(false)} onAdded={(fullName, secret) => { setAdded({ fullName, secret }); reload(); }} />}
       <Modal open={added !== null} onClose={() => setAdded(null)} title={`Add the webhook to ${added?.fullName ?? ''}`} wide footer={<Button onClick={() => setAdded(null)}>Done</Button>}>
         {added && (
           <div className="space-y-4 text-sm text-[#3d4a42]">
-            <p className="rounded-xl border border-[#fde68a] bg-[#fef3c7] px-3 py-2 text-[#92400e]">The webhook secret is shown only once. Copy it into GitHub now.</p>
+            <p className="rounded-xl border border-[#fde68a] bg-[#fef3c7] px-3 py-2 text-[#92400e]">For automatic setup, choose Done, then Actions → Set up tracking and alerts. For manual setup, copy this one-time secret and follow the steps below.</p>
             <ol className="list-decimal space-y-3 pl-5">
               <li>
                 Open <a className="font-semibold text-[#177a43] hover:underline" href={`https://github.com/${added.fullName}/settings/hooks/new`} target="_blank" rel="noopener noreferrer">Settings → Webhooks → Add webhook</a> for the repository.
@@ -305,12 +346,14 @@ export function GitHubTab({ admin }: { admin: boolean }) {
                 <span className="font-semibold text-[#14201a]">Secret</span>
                 <div className="mt-1"><CopyBox value={added.secret} label="webhook secret" /></div>
               </li>
-              <li>Choose “Let me select individual events” and tick <strong>Pushes</strong>, <strong>Pull requests</strong> and <strong>Deployment statuses</strong>.</li>
+              <li>Choose “Let me select individual events” and tick <strong>Pushes</strong>, <strong>Pull requests</strong> <strong>Deployment statuses</strong>, workflow runs and jobs, check runs and suites, Dependabot and code scanning alerts. Alternatively, use Actions → Set up tracking and alerts after connecting GitHub.</li>
             </ol>
             <p className="text-xs">Mention ticket keys like <code className="font-mono">PAY-12</code> in commit messages, branch names or PR titles to link them to tickets.</p>
           </div>
         )}
       </Modal>
+      {security && <Vulnerabilities repo={security} onClose={() => setSecurity(null)} />}
+      {actions && <ActionsModal repo={actions} admin={admin} onClose={() => setActions(null)} />}
       {activity && <ActivityModal repo={activity} onClose={() => setActivity(null)} />}
     </div>
   );

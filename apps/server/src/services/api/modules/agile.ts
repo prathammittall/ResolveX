@@ -155,8 +155,20 @@ export async function agileRoutes(ctx: RouteContext): Promise<Response | null> {
 
     if (sub === 'velocity' && method === 'GET') {
       const sprints = await withTenant(orgId, (tx) => tx.orm.public.Sprint.where({ organizationId: orgId, projectId, status: 'completed' }).orderBy((s) => s.completedAt.asc()).all());
-      const points = sprints.map((s) => ({ id: s.id, name: s.name, completedAt: s.completedAt, ...((s.summary as Record<string, number>) ?? {}) }));
-      const recent = points.slice(-3).map((p) => Number(p.completed ?? 0));
+      const points = sprints.map((sprint) => {
+        const { summary } = sprint;
+        const data = summary && typeof summary === 'object' && !Array.isArray(summary) ? summary : {};
+        const stored = 'completed' in data ? data.completed : undefined;
+        const completed = typeof stored === 'number' || typeof stored === 'string' ? Number(stored) : 0;
+        return {
+          ...data,
+          id: sprint.id,
+          name: sprint.name,
+          completedAt: sprint.completedAt,
+          completed: Number.isFinite(completed) ? completed : 0,
+        };
+      });
+      const recent = points.slice(-3).map((point) => point.completed);
       return ok({ sprints: points, averageVelocity: recent.length ? Math.round((recent.reduce((a, b) => a + b, 0) / recent.length) * 10) / 10 : null });
     }
 

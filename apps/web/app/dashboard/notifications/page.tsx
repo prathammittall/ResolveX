@@ -40,6 +40,7 @@ const TYPE_LABELS: Record<string, { label: string; help: string }> = {
   'org.invitation': { label: 'Organization invitation', help: 'Invitations and membership changes' },
   'maintenance.scheduled': { label: 'Maintenance scheduled', help: 'Planned maintenance windows' },
   'postmortem.action_item': { label: 'Postmortem action item', help: 'Action items assigned to you from postmortems' },
+  'github.failure': { label: 'GitHub failures and alerts', help: 'Failed workflows, deployments and open security alerts' },
   'oncall.shift': { label: 'On-call shift', help: 'Your on-call shift starts or changes' },
 };
 

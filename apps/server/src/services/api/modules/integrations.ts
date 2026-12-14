@@ -1,8 +1,11 @@
+import { listCves, syncCompanyCves } from '../../integrations/cve-sync.js';
+import { listGithubRepositories, repositoryName, verifyGithubRepository } from '../../integrations/github-repositories.js';
+import { checks, githubActions } from '../../integrations/actions.js';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { db } from '../../../prisma/db.js';
 import { decryptSecret, encryptSecret, randomToken, sha256 } from '../../../lib/crypto.js';
-import { badRequest, conflict, intParam, notFound, ok, pageParams, parseBody, type RouteContext } from '../../../lib/http.js';
+import { HttpError, badRequest, conflict, intParam, notFound, ok, pageParams, parseBody, type RouteContext } from '../../../lib/http.js';
 import { assertSafeUrl, UnsafeTargetError } from '../../../lib/safe-http.js';
 import { attemptDelivery, WEBHOOK_EVENTS } from '../../integrations/webhooks.js';
 import { canAssignRole, ROLES, type Role } from '../../org/permissions.js';
@@ -34,6 +37,22 @@ const shapeEndpoint = (e: { secretEncrypted: string } & Record<string, unknown>)
 export async function integrationRoutes(ctx: RouteContext): Promise<Response | null> {
   const { segments: seg, method, auth, searchParams } = ctx;
   const companyId = auth.companyId;
+
+  if (seg[0] === 'vulnerabilities' && seg.length === 1) {
+    ctx.need('incidents:read');
+    try {
+      if (method === 'GET') return ok(await listCves(companyId));
+      if (method === 'POST') {
+        await syncCompanyCves(companyId);
+        return ok({ queued: true }, 202);
+      }
+    } catch (error) {
+      if (error instanceof Error && /column .*cve(?:Snapshot|AttemptedAt|LockedUntil|SyncedAt|SyncError).*does not exist/i.test(error.message)) {
+        throw new HttpError('CVE_MIGRATION_REQUIRED', 'The CVE database migration is required. Run npm run db:migrate --workspace=server against the API database.', 503);
+      }
+      throw error;
+    }
+  }
 
   // ================= Outgoing webhooks =================
   if (seg[0] === 'webhook-endpoints') {
@@ -68,9 +87,8 @@ export async function integrationRoutes(ctx: RouteContext): Promise<Response | n
       return ok({ secret });
     }
     if (seg[2] === 'test' && method === 'POST') {
-      const { emitEvent } = await import('../../integrations/webhooks.js');
+      if (!endpoint.enabled) throw badRequest('Enable the endpoint before testing it.');
       await db.orm.public.WebhookDelivery.create({ companyId, endpointId: id, event: 'ping', eventId: `ping-${randomBytes(8).toString('hex')}`, payload: { event: 'ping', data: { message: 'ResolveX test delivery' }, createdAt: new Date().toISOString() } as never, status: 'pending', nextAttemptAt: new Date().toISOString() });
-      void emitEvent;
       return ok({ queued: true });
     }
     if (seg[2] === 'deliveries' && method === 'GET') {
@@ -79,6 +97,7 @@ export async function integrationRoutes(ctx: RouteContext): Promise<Response | n
       return ok({ deliveries: rows });
     }
     if (seg[2] === 'deliveries' && seg[3] && seg[4] === 'retry' && method === 'POST') {
+      if (!endpoint.enabled) throw badRequest('Enable the endpoint before retrying.');
       const deliveryId = intParam(seg[3], 'Delivery');
       const d = await db.orm.public.WebhookDelivery.where({ id: deliveryId, endpointId: id }).first();
       if (!d) throw notFound('Delivery');
@@ -128,34 +147,77 @@ export async function integrationRoutes(ctx: RouteContext): Promise<Response | n
       await db.orm.public.GitHubConnection.where({ companyId }).delete();
       return ok();
     }
+    if (sub === 'available-repositories' && method === 'GET' && seg.length === 3) {
+      ctx.need('integrations:manage');
+      const conn = await db.orm.public.GitHubConnection.where({ companyId }).first();
+      if (!conn) throw badRequest('Connect GitHub first.');
+      const page = intParam(searchParams.get('page') ?? '1', 'Page');
+      return ok(await listGithubRepositories(decryptSecret(conn.accessTokenEncrypted), page));
+    }
     if (sub === 'repositories' && method === 'POST' && seg.length === 3) {
-      const body = await parseBody(ctx, z.object({ fullName: z.string().regex(/^[\w.-]+\/[\w.-]+$/), projectId: z.string().uuid().nullable().optional(), serviceId: z.number().int().positive().nullable().optional() }).strict());
-      const clash = await db.orm.public.RepositoryLink.where({ companyId, fullName: body.fullName }).first();
-      if (clash) throw conflict('This repository is already linked');
+      const body = await parseBody(ctx, z.object({ fullName: repositoryName, projectId: z.string().uuid().nullable().optional(), serviceId: z.number().int().positive().nullable().optional() }).strict());
+      const conn = await db.orm.public.GitHubConnection.where({ companyId }).first();
+      const verified = await verifyGithubRepository(body.fullName, conn ? decryptSecret(conn.accessTokenEncrypted) : undefined);
+      const links = await db.orm.public.RepositoryLink.select('fullName').where({ companyId }).all();
+      if (links.some(link => link.fullName.toLowerCase() === verified.fullName.toLowerCase())) throw conflict('This repository is already linked');
       if (body.serviceId) {
         const s = await db.orm.public.Service.where({ id: body.serviceId, companyId }).first();
         if (!s) throw notFound('Service');
       }
       const secret = randomToken('', 24);
-      const row = await db.orm.public.RepositoryLink.create({ companyId, fullName: body.fullName, projectId: body.projectId ?? null, serviceId: body.serviceId ?? null, webhookSecretEncrypted: encryptSecret(secret) });
+      const row = await db.orm.public.RepositoryLink.create({ companyId, fullName: verified.fullName, defaultBranch: verified.defaultBranch, projectId: body.projectId ?? null, serviceId: body.serviceId ?? null, webhookSecretEncrypted: encryptSecret(secret) });
       // Shown once: paste into the repository's webhook settings (content type JSON).
       return ok({ repository: { id: row.id, fullName: row.fullName }, webhookSecret: secret }, 201);
     }
     if (sub === 'repositories' && seg[3]) {
       const id = intParam(seg[3], 'Repository');
-      const repo = await db.orm.public.RepositoryLink.where({ id, companyId }).first();
+      const repo = await db.orm.public.RepositoryLink
+        .select('id', 'fullName', 'projectId', 'serviceId', 'webhookSecretEncrypted')
+        .where({ id, companyId }).first();
       if (!repo) throw notFound('Repository');
-      if (method === 'DELETE') {
+      if (seg[4] === 'actions') {
+        const conn = await db.orm.public.GitHubConnection.where({ companyId }).first();
+        if (!conn) throw badRequest('Connect GitHub first.');
+        const actions = githubActions(repo.fullName, decryptSecret(conn.accessTokenEncrypted));
+        if (method === 'GET') {
+          if (seg[5] === 'workflows') return ok({ workflows: await actions.workflows() });
+          if (seg[5] === 'vulnerabilities') {
+            const after = searchParams.get('after');
+            if (after && after.length > 1000) throw badRequest('Invalid cursor');
+            return ok(await actions.vulnerabilities(after || undefined));
+          }
+          const page = Number(searchParams.get('page') || 1);
+          if (!Number.isSafeInteger(page) || page < 1) throw badRequest('Invalid page');
+          return ok(await actions.runs(page, searchParams.get('failed') === '1'));
+        }
+        if (method !== 'POST' || seg.length !== 5) throw badRequest('Unsupported Actions request');
+        const input = await parseBody(ctx, z.discriminatedUnion('operation', [
+          z.object({ operation: z.literal('install'), check: z.enum(checks) }).strict(),
+          z.object({ operation: z.literal('toggle'), id: z.number().int().positive(), enabled: z.boolean() }).strict(),
+          z.object({ operation: z.literal('subscribe') }).strict(),
+        ]));
+        if (input.operation === 'install') return ok(await actions.install(input.check));
+        if (input.operation === 'toggle') await actions.toggle(input.id, input.enabled);
+        if (input.operation === 'subscribe') {
+          const origin = (process.env.PUBLIC_API_URL || process.env.APP_URL || '').replace(/\/$/, '');
+          await actions.subscribe(origin + '/api/webhooks/github?link=' + repo.id, decryptSecret(repo.webhookSecretEncrypted));
+        }
+        return ok();
+      }
+      if (seg.length > 4 && seg[4] !== 'activity') throw notFound('Repository operation');
+      if (seg.length === 4 && method === 'DELETE') {
         await db.orm.public.RepositoryLink.where({ id }).delete();
         return ok();
       }
       if (method === 'PATCH') {
         const body = await parseBody(ctx, z.object({ projectId: z.string().uuid().nullable().optional(), serviceId: z.number().int().positive().nullable().optional() }).strict());
-        return ok({ repository: await db.orm.public.RepositoryLink.where({ id }).update(body as never) });
+        if (body.serviceId && !(await db.orm.public.Service.where({ id: body.serviceId, companyId }).first())) throw notFound('Service');
+        await db.orm.public.RepositoryLink.where({ id }).update({ ...body, ...(body.serviceId !== undefined && body.serviceId !== repo.serviceId ? { cveAttemptedAt: null, cveLockedUntil: null } : {}) });
+        return ok({ repository: { id, fullName: repo.fullName, projectId: repo.projectId, serviceId: repo.serviceId, ...body } });
       }
       if (seg[4] === 'activity' && method === 'GET') {
         const conn = await db.orm.public.GitHubConnection.where({ companyId }).first();
-        const stored = await db.orm.public.GitHubEvent.where({ companyId, repository: repo.fullName }).orderBy((e) => e.occurredAt.desc()).limit(30).all();
+        const stored = await db.orm.public.GitHubEvent.where({ companyId, repository: repo.fullName }).orderBy((e) => e.occurredAt.desc()).offset(pageParams(searchParams).offset).limit(30).all();
         let live = null;
         if (conn) {
           try {

@@ -3949,6 +3949,13 @@
           },
           "MonitorCheck": {
             "fields": {
+              "actuator": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/jsonb@1",
+                  "kind": "scalar"
+                }
+              },
               "attempt": {
                 "nullable": false,
                 "type": {
@@ -4078,6 +4085,9 @@
             },
             "storage": {
               "fields": {
+                "actuator": {
+                  "column": "actuator"
+                },
                 "attempt": {
                   "column": "attempt"
                 },
@@ -6268,6 +6278,41 @@
                   "kind": "scalar"
                 }
               },
+              "cveAttemptedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "kind": "scalar"
+                }
+              },
+              "cveLockedUntil": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "kind": "scalar"
+                }
+              },
+              "cveSnapshot": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/jsonb@1",
+                  "kind": "scalar"
+                }
+              },
+              "cveSyncError": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "cveSyncedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "kind": "scalar"
+                }
+              },
               "defaultBranch": {
                 "nullable": true,
                 "type": {
@@ -6336,6 +6381,21 @@
                 },
                 "createdAt": {
                   "column": "createdAt"
+                },
+                "cveAttemptedAt": {
+                  "column": "cveAttemptedAt"
+                },
+                "cveLockedUntil": {
+                  "column": "cveLockedUntil"
+                },
+                "cveSnapshot": {
+                  "column": "cveSnapshot"
+                },
+                "cveSyncError": {
+                  "column": "cveSyncError"
+                },
+                "cveSyncedAt": {
+                  "column": "cveSyncedAt"
                 },
                 "defaultBranch": {
                   "column": "defaultBranch"
@@ -12812,6 +12872,11 @@
                 }
               ],
               "columns": {
+                "actuator": {
+                  "codecId": "pg/jsonb@1",
+                  "dataType": "pg/jsonb",
+                  "nullable": true
+                },
                 "attempt": {
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
@@ -14684,6 +14749,31 @@
                     "kind": "function"
                   },
                   "nullable": false
+                },
+                "cveAttemptedAt": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true
+                },
+                "cveLockedUntil": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true
+                },
+                "cveSnapshot": {
+                  "codecId": "pg/jsonb@1",
+                  "dataType": "pg/jsonb",
+                  "nullable": true
+                },
+                "cveSyncError": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "cveSyncedAt": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true
                 },
                 "defaultBranch": {
                   "codecId": "pg/text@1",
@@ -17874,7 +17964,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "d93343b8159508d56e72a07945f80e6a69d8c95e288f2e5e7a33b79abdaa9f50"
+    "storageHash": "6d7c725fbcd0a245c70bb5069e33dc14dbfdd0fc8035d55ff137c65296d9e71d"
   },
   "execution": {
     "executionHash": "530cf8550d6d4c3c9377db1705159297065aeb5ab9739e17ef5fd53b25dcdcac",

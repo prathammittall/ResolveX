@@ -228,7 +228,9 @@ export async function incidentRoutes(ctx: RouteContext): Promise<Response | null
     for (const e of events) await db.orm.public.IncidentEvent.create({ incidentId: id, actorId: auth.userId, eventType: e.eventType as never, message: e.message, occurredAt: now });
     if (body.status === 'resolved') {
       const monitors = await db.orm.public.Monitor.where({ serviceId: incident.serviceId, enabled: true }).all();
-      if (monitors.length === 0 || monitors.every((m) => m.status !== 'down')) await db.orm.public.Service.where({ id: incident.serviceId }).update({ healthStatus: monitors.length ? 'healthy' : 'healthy' });
+      if (incident.source !== 'github' && monitors.every(m => m.status === 'healthy')) {
+        await db.orm.public.Service.where({ id: incident.serviceId, companyId }).update({ healthStatus: 'healthy' });
+      }
       await notifyUsers(companyId, [incident.assignedResponderId, incident.createdById], { type: 'incident.resolved', title: `Resolved: ${incident.title}`, link: `/dashboard/incidents/${id}`, entityType: 'incident', entityId: id, excludeUserId: auth.userId });
       await emitEvent(companyId, 'incident.resolved', { incident: { id, title: incident.title, severity: incident.severity } });
     } else if (body.status) {

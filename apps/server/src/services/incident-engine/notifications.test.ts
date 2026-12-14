@@ -1,3 +1,7 @@
+import { randomUUID } from "node:crypto";
+import { db } from "../../prisma/db.js";
+import { withTenant } from "../../prisma/tenant.js";
+import { register } from "../auth/controller.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { sendNotification, type NotificationRequest } from "./notifications.js";
 
@@ -34,9 +38,25 @@ afterEach(() => {
 
 describe("sendNotification", () => {
   it("delivers in-app notifications without external configuration", async () => {
-    await expect(sendNotification(request)).resolves.toEqual({
-      delivered: true,
+    const { user } = await register({
+      email: `notify-${randomUUID()}@example.com`,
+      password: "SecurePassword123!",
+      companyName: "Notify test",
     });
+    try {
+      const target = { companyId: user.companyId, userId: user.id };
+      await expect(sendNotification({
+        ...request, companyId: user.companyId, targetType: "user", targetId: String(user.id),
+      })).resolves.toEqual({ delivered: true });
+      expect(await db.orm.public.Notification.where({ ...target, type: "incident.escalated" }).first()).toBeTruthy();
+    } finally {
+      await withTenant(user.orgId, tx => tx.orm.public.Organization.where({ id: user.orgId }).delete());
+      await db.orm.public.Company.where({ id: user.companyId }).delete();
+    }
+  });
+
+  it("refuses in-app delivery without company scope", async () => {
+    await expect(sendNotification(request)).resolves.toEqual({ delivered: false, error: "Missing company" });
   });
 
   it("reports missing email adapter configuration", async () => {

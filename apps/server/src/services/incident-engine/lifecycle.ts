@@ -8,7 +8,7 @@ import { currentOnCallForTeam } from '../oncall/resolve.js';
 import { emitEvent } from '../integrations/webhooks.js';
 import { createTask } from '../work/tasks.js';
 import { isUniqueViolation } from './errors.js';
-import { initializeIncidentEscalation } from './escalation.js';
+import { type Transaction, initializeIncidentEscalation } from './escalation.js';
 import type { IncidentSeverityValue } from './types.js';
 
 const SEV_RANK: Record<string, number> = { sev1: 1, sev2: 2, sev3: 3, sev4: 4 };
@@ -19,7 +19,7 @@ export type OpenIncidentInput = {
   severity: IncidentSeverityValue;
   title: string;
   description?: string | null;
-  source: 'monitor' | 'webhook' | 'manual';
+  source: 'monitor' | 'webhook' | 'manual' | 'github';
   occurredAt?: string;
   createdById?: number | null;
   assigneeId?: number | null;
@@ -35,82 +35,94 @@ export type OpenIncidentResult = { incidentId: number; created: boolean };
  * enforced by a partial unique index, so concurrent detections converge on one incident).
  */
 export async function openOrAttachIncident(input: OpenIncidentInput): Promise<OpenIncidentResult> {
-  const occurredAt = input.occurredAt ?? new Date().toISOString();
-  const result = await db.transaction(async (tx) => {
-    const service = await tx.orm.public.Service.where({ id: input.serviceId, companyId: input.companyId }).forNoKeyUpdate().first();
-    if (!service) throw new Error('Service not found');
-
-    const existing = await tx.orm.public.Incident.where((i) => and(i.serviceId.eq(input.serviceId), i.status.neq('resolved'))).first();
-    if (existing) {
-      if ((SEV_RANK[input.severity] ?? 4) < (SEV_RANK[existing.severity] ?? 4)) {
-        await tx.orm.public.Incident.where({ id: existing.id }).update({ severity: input.severity });
-        await tx.orm.public.IncidentEvent.create({
-          incidentId: existing.id,
-          eventType: 'severity_change',
-          message: `Severity raised ${existing.severity.toUpperCase()} → ${input.severity.toUpperCase()} by a new ${input.source} signal`,
-          occurredAt,
-        });
-      }
-      await tx.orm.public.IncidentEvent.create({
-        incidentId: existing.id,
-        actorId: input.createdById ?? null,
-        eventType: 'alert',
-        message: `Additional ${input.source} signal: ${truncate(input.description || input.title, 500)}`,
-        occurredAt,
-      });
-      return { incidentId: existing.id, created: false };
-    }
-
-    let incident;
-    try {
-      incident = await tx.orm.public.Incident.create({
-        companyId: input.companyId,
-        serviceId: input.serviceId,
-        title: truncate(input.title, 200),
-        description: input.description ?? null,
-        severity: input.severity,
-        status: 'open',
-        detectedAt: occurredAt,
-        source: input.source,
-        createdById: input.createdById ?? null,
-        assignedResponderId: input.assigneeId ?? null,
-        projectId: input.projectId ?? service.projectId ?? null,
-      });
-    } catch (error) {
-      if (!isUniqueViolation(error)) throw error;
-      const winner = await tx.orm.public.Incident.where((i) => and(i.serviceId.eq(input.serviceId), i.status.neq('resolved'))).first();
-      if (!winner) throw error;
-      return { incidentId: winner.id, created: false };
-    }
-    await tx.orm.public.IncidentEvent.create({
-      incidentId: incident.id,
-      actorId: input.createdById ?? null,
-      eventType: 'created',
-      message:
-        input.source === 'manual'
-          ? `Incident declared manually: ${incident.title}`
-          : `Incident opened automatically from ${input.source}: ${truncate(input.description || input.title, 500)}`,
-      occurredAt,
-    });
-    await tx.orm.public.Service.where({ id: service.id }).update({
-      healthStatus: input.severity === 'sev1' || input.severity === 'sev2' ? 'down' : 'degraded',
-    });
-    await initializeIncidentEscalation(tx, {
-      incidentId: incident.id,
-      companyId: input.companyId,
-      serviceId: input.serviceId,
-      severity: input.severity,
-      occurredAt,
-    });
-    return { incidentId: incident.id, created: true };
-  });
-
+  const result = await db.transaction(tx => openIncidentInTransaction(tx, input));
   if (result.created) {
     await afterIncidentOpened(result.incidentId, { autoCreateTask: input.autoCreateTask }).catch((error) =>
       log.error('incident.after_open_failed', { incidentId: result.incidentId, error: error instanceof Error ? error.message : 'unknown' }),
     );
   }
   return result;
+}
+
+/** Allow a signed integration event and its incident evidence to commit together. */
+export async function openIncidentInTransaction(tx: Transaction, input: OpenIncidentInput): Promise<OpenIncidentResult> {
+  const occurredAt = input.occurredAt ?? new Date().toISOString();
+
+  const service = await tx.orm.public.Service.where({ id: input.serviceId, companyId: input.companyId }).forNoKeyUpdate().first();
+  if (!service) throw new Error('Service not found');
+
+  const existing = await tx.orm.public.Incident.where((i) => and(i.serviceId.eq(input.serviceId), i.status.neq('resolved'))).first();
+  if (existing) {
+    if (existing.status === 'mitigated' && (input.source === 'monitor' || input.source === 'github')) {
+      await tx.orm.public.Incident.where({ id: existing.id }).update({ status: 'open', mitigatedAt: null });
+      await tx.orm.public.IncidentEvent.create({
+        incidentId: existing.id,
+        eventType: 'status_change',
+        message: 'Reopened after a new verified ' + input.source + ' failure',
+        occurredAt,
+      });
+    }
+    if ((SEV_RANK[input.severity] ?? 4) < (SEV_RANK[existing.severity] ?? 4)) {
+      await tx.orm.public.Incident.where({ id: existing.id }).update({ severity: input.severity });
+      await tx.orm.public.IncidentEvent.create({
+        incidentId: existing.id,
+        eventType: 'severity_change',
+        message: `Severity raised ${existing.severity.toUpperCase()} → ${input.severity.toUpperCase()} by a new ${input.source} signal`,
+        occurredAt,
+      });
+    }
+    await tx.orm.public.IncidentEvent.create({
+      incidentId: existing.id,
+      actorId: input.createdById ?? null,
+      eventType: 'alert',
+      message: `Additional ${input.source} signal: ${truncate(input.description || input.title, 500)}`,
+      occurredAt,
+    });
+    return { incidentId: existing.id, created: false };
+  }
+
+  let incident;
+  try {
+    incident = await tx.orm.public.Incident.create({
+      companyId: input.companyId,
+      serviceId: input.serviceId,
+      title: truncate(input.title, 200),
+      description: input.description ?? null,
+      severity: input.severity,
+      status: 'open',
+      detectedAt: occurredAt,
+      source: input.source,
+      createdById: input.createdById ?? null,
+      assignedResponderId: input.assigneeId ?? null,
+      projectId: input.projectId ?? service.projectId ?? null,
+    });
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    const winner = await tx.orm.public.Incident.where((i) => and(i.serviceId.eq(input.serviceId), i.status.neq('resolved'))).first();
+    if (!winner) throw error;
+    return { incidentId: winner.id, created: false };
+  }
+  await tx.orm.public.IncidentEvent.create({
+    incidentId: incident.id,
+    actorId: input.createdById ?? null,
+    eventType: 'created',
+    message:
+      input.source === 'manual'
+        ? `Incident declared manually: ${incident.title}`
+        : `Incident opened automatically from ${input.source}: ${truncate(input.description || input.title, 500)}`,
+    occurredAt,
+  });
+  if (input.source !== 'github') await tx.orm.public.Service.where({ id: service.id }).update({
+    healthStatus: input.source === 'monitor' || input.severity === 'sev1' || input.severity === 'sev2' ? 'down' : 'degraded',
+  });
+  await initializeIncidentEscalation(tx, {
+    incidentId: incident.id,
+    companyId: input.companyId,
+    serviceId: input.serviceId,
+    severity: input.severity,
+    occurredAt,
+  });
+  return { incidentId: incident.id, created: true };
 }
 
 /**
@@ -289,23 +301,45 @@ export async function correlateIncident(incidentId: number): Promise<void> {
   }
 }
 
-/** Monitoring saw the service healthy again: record recovery, move early-stage incidents to mitigated. */
-export async function recordRecovery(companyId: number, serviceId: number, message: string): Promise<void> {
-  const now = new Date().toISOString();
-  const incident = await db.orm.public.Incident.where((i) => and(i.serviceId.eq(serviceId), i.companyId.eq(companyId), i.status.neq('resolved'))).first();
-  await db.orm.public.Service.where({ id: serviceId }).update({ healthStatus: 'healthy' });
-  const service = await db.orm.public.Service.where({ id: serviceId }).first();
+/** Serialize aggregate health changes with incident creation and webhook delivery. */
+export async function refreshServiceHealth(companyId: number, serviceId: number, allowRecovery: boolean): Promise<void> {
+  const message = 'All enabled monitors are healthy after their configured recovery checks.';
+  const change = await db.transaction(async (tx) => {
+    const service = await tx.orm.public.Service.where({ id: serviceId, companyId }).forNoKeyUpdate().first();
+    if (!service) return;
+    const monitors = await tx.orm.public.Monitor.where({ serviceId, enabled: true }).all();
+    const order = ['down', 'degraded', 'maintenance', 'pending', 'unknown', 'healthy'] as const;
+    const worst = order.find(status => monitors.some(m => m.status === status));
+    if (!worst) return;
+    const incident = await tx.orm.public.Incident.where((i) => and(i.serviceId.eq(serviceId), i.companyId.eq(companyId), i.status.neq('resolved'))).first();
+    const recovering = worst === 'healthy' && allowRecovery && incident?.source === 'monitor' && ['open', 'acknowledged', 'investigating'].includes(incident.status);
+    if (service.healthStatus === worst && !recovering) return;
+    // Never clear external evidence or a manually declared outage with a passing synthetic check.
+    if (incident && incident.status !== 'mitigated' && worst !== 'down') {
+      if (!['monitor', 'github'].includes(incident.source ?? '') ||
+          await tx.orm.public.AlertEvent.where(a => and(a.incidentId.eq(incident.id), a.provider.neq('github'))).first()) return;
+      if (worst === 'healthy' && !allowRecovery) return;
+    }
+    await tx.orm.public.Service.where({ id: serviceId }).update({ healthStatus: worst });
+    if (incident && recovering) {
+      const now = new Date().toISOString();
+      await tx.orm.public.IncidentEvent.create({ incidentId: incident.id, eventType: 'recovery', message, occurredAt: now });
+      await tx.orm.public.Incident.where({ id: incident.id }).update({ status: 'mitigated', mitigatedAt: now });
+      await tx.orm.public.IncidentEvent.create({
+        incidentId: incident.id,
+        eventType: 'status_change',
+        message: 'Status set to mitigated after verified recovery — a responder must confirm and resolve',
+        occurredAt: now,
+      });
+    }
+    return { service, worst, incident: recovering ? incident : null };
+  });
+  if (!change) return;
+  const { service, worst, incident } = change;
+  if (incident) await emitEvent(companyId, 'incident.status_changed', { incident: { id: incident.id, title: incident.title, status: 'mitigated' } });
+  if (service.healthStatus !== worst) await emitEvent(companyId, 'service.health_changed', { service: { id: serviceId, name: service.name, healthStatus: worst, previous: service.healthStatus }, incidentId: incident?.id });
   if (!incident) return;
-  await db.orm.public.IncidentEvent.create({ incidentId: incident.id, eventType: 'recovery', message, occurredAt: now });
-  if (['open', 'acknowledged', 'investigating'].includes(incident.status)) {
-    await db.orm.public.Incident.where({ id: incident.id }).update({ status: 'mitigated', mitigatedAt: now });
-    await db.orm.public.IncidentEvent.create({
-      incidentId: incident.id,
-      eventType: 'status_change',
-      message: 'Status set to mitigated after verified recovery — a responder must confirm and resolve',
-      occurredAt: now,
-    });
-  }
+  const now = new Date().toISOString();
   await notifyUsers(companyId, [incident.assignedResponderId, service?.ownerId], {
     type: 'service.recovered',
     title: `${service?.name ?? 'Service'} recovered`,
@@ -315,7 +349,6 @@ export async function recordRecovery(companyId: number, serviceId: number, messa
     entityId: incident.id,
     dedupeKey: `incident:${incident.id}:recovered:${now.slice(0, 16)}`,
   });
-  await emitEvent(companyId, 'service.health_changed', { service: { id: serviceId, name: service?.name, healthStatus: 'healthy' }, incidentId: incident.id });
 }
 
 function truncate(value: string, max: number): string {

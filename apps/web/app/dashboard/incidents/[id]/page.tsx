@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
+import { CveBadge } from '../../_components/CveFindings';
 import Link from 'next/link';
 import { ArrowLeft, BookOpen, Check, ExternalLink, FileText, GitBranch, Hand, Pencil, RotateCcw, Server, X } from 'lucide-react';
 import { api } from '../../../../lib/api';
@@ -170,6 +171,7 @@ export default function IncidentDetailPage() {
           ) : (
             <SeverityBadge severity={incident.severity} />
           )}
+          {incident.hasCve && <Link href={`/dashboard/alerts?tab=cves&incidentId=${incident.id}`}><CveBadge /></Link>}
           <StatusBadge status={incident.status} />
           {full?.source && <Pill tone="slate">via {full.source}</Pill>}
           {full?.correlationGroupId && <Pill tone="violet">Correlated group #{full.correlationGroupId}</Pill>}

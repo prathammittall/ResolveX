@@ -1,4 +1,6 @@
-# ResolveX — Implementation Status
+# ResolveX — Implementation Status (historical snapshot)
+
+> For current monitoring, GitHub and incident routing, see the [integration audit](INTEGRATION_AUDIT.md). This older checklist predates those features.
 
 Legend: `NOT STARTED` · `IN PROGRESS` · `IMPLEMENTED` (code exists, not proven) · `TESTED` (relevant tests actually passed) · `BLOCKED`
 

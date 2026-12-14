@@ -60,6 +60,7 @@ export interface ServiceItem {
 }
 
 export interface IncidentItem {
+  hasCve?: boolean;
   id: number;
   companyId: number;
   serviceId: number;
@@ -132,6 +133,8 @@ export interface IncidentEscalationItem {
 }
 
 export interface AlertItem {
+  message?: string;
+  eventType?: string | null;
   id: number;
   serviceId: number;
   serviceName: string;

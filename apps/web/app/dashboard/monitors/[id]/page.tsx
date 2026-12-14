@@ -12,6 +12,8 @@ import { ErrorBanner, HealthBadge, MetricCard, SectionCard, SeverityBadge, forma
 import { Button, LineChart, PageHeader, Select, Skeleton, SkeletonRows, pct, useApi, useConfirm, useToast } from '../../_components/kit';
 import { MonitorFormModal, describeAssertion, formatInterval, type CheckStats, type Monitor, type MonitorCheck, type SeriesPoint } from '../MonitorForm';
 
+import { DiagnosticSnapshot, type DiagnosticEvidence } from '../DiagnosticSnapshot';
+
 const CHECK_PAGE = 50;
 
 function shortTime(iso: string) {
@@ -26,7 +28,7 @@ export default function MonitorDetailPage() {
   const canManage = can(user?.role, 'monitors:manage');
   const toast = useToast();
   const confirm = useConfirm();
-  const detail = useApi<{ monitor: Monitor; stats24h: CheckStats; series: SeriesPoint[] }>(id ? `/api/monitors/${id}` : null);
+  const detail = useApi<{ monitor: Monitor; stats24h: CheckStats; series: SeriesPoint[]; latestCheck?: { actuator: DiagnosticEvidence | null; diagnostics?: DiagnosticEvidence | null; checkedAt: string } | null }>(id ? `/api/monitors/${id}` : null);
   const services = useApi<{ services: ServiceItem[] }>('/api/services');
   const [formOpen, setFormOpen] = useState(false);
   const [running, setRunning] = useState(false);
@@ -149,6 +151,9 @@ export default function MonitorDetailPage() {
     );
   }
 
+  const latestCheck = detail.data?.latestCheck;
+  const evidence = latestCheck?.diagnostics ?? latestCheck?.actuator;
+  const diagnosticMode = m.assertions?.find(rule => rule.type === 'actuator_health' || rule.type === 'service_diagnostics');
   const stats = detail.data!.stats24h;
   const series = detail.data!.series;
   const labels = series.map((p) => shortTime(p.t));
@@ -189,6 +194,15 @@ export default function MonitorDetailPage() {
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span className="break-words"><b>Last error:</b> {m.lastError}</span>
         </div>
+      )}
+
+      {diagnosticMode && (
+        <SectionCard title={diagnosticMode.type === 'actuator_health' ? 'Spring Boot Actuator' : 'Service diagnostics'}
+          subtitle={latestCheck ? 'Checked ' + formatDateTime(latestCheck.checkedAt) : undefined}>
+          {evidence
+            ? <DiagnosticSnapshot evidence={evidence} />
+            : <p className="text-sm text-[#5f6b64]">No diagnostics from the latest check. Verify the configured endpoint and run the monitor.</p>}
+        </SectionCard>
       )}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

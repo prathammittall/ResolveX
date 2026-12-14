@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'d93343b8159508d56e72a07945f80e6a69d8c95e288f2e5e7a33b79abdaa9f50'>;
+  StorageHashBase<'6d7c725fbcd0a245c70bb5069e33dc14dbfdd0fc8035d55ff137c65296d9e71d'>;
 export type ExecutionHash =
   ExecutionHashBase<'530cf8550d6d4c3c9377db1705159297065aeb5ab9739e17ef5fd53b25dcdcac'>;
 export type ProfileHash =
@@ -488,6 +488,7 @@ export type FieldOutputTypes = {
       readonly url: CodecTypes['pg/text@1']['output'];
     };
     readonly MonitorCheck: {
+      readonly actuator: CodecTypes['pg/jsonb@1']['output'] | null;
       readonly attempt: CodecTypes['pg/int4@1']['output'];
       readonly checkedAt: CodecTypes['pg/timestamptz-string@1']['output'];
       readonly companyId: CodecTypes['pg/int4@1']['output'];
@@ -656,6 +657,11 @@ export type FieldOutputTypes = {
     readonly RepositoryLink: {
       readonly companyId: CodecTypes['pg/int4@1']['output'];
       readonly createdAt: CodecTypes['pg/timestamptz-string@1']['output'];
+      readonly cveAttemptedAt: CodecTypes['pg/timestamptz-string@1']['output'] | null;
+      readonly cveLockedUntil: CodecTypes['pg/timestamptz-string@1']['output'] | null;
+      readonly cveSnapshot: CodecTypes['pg/jsonb@1']['output'] | null;
+      readonly cveSyncError: CodecTypes['pg/text@1']['output'] | null;
+      readonly cveSyncedAt: CodecTypes['pg/timestamptz-string@1']['output'] | null;
       readonly defaultBranch: CodecTypes['pg/text@1']['output'] | null;
       readonly fullName: CodecTypes['pg/text@1']['output'];
       readonly id: CodecTypes['pg/int4@1']['output'];
@@ -1170,6 +1176,7 @@ export type FieldInputTypes = {
       readonly url: CodecTypes['pg/text@1']['input'];
     };
     readonly MonitorCheck: {
+      readonly actuator: CodecTypes['pg/jsonb@1']['input'] | null;
       readonly attempt: CodecTypes['pg/int4@1']['input'];
       readonly checkedAt: CodecTypes['pg/timestamptz-string@1']['input'];
       readonly companyId: CodecTypes['pg/int4@1']['input'];
@@ -1338,6 +1345,11 @@ export type FieldInputTypes = {
     readonly RepositoryLink: {
       readonly companyId: CodecTypes['pg/int4@1']['input'];
       readonly createdAt: CodecTypes['pg/timestamptz-string@1']['input'];
+      readonly cveAttemptedAt: CodecTypes['pg/timestamptz-string@1']['input'] | null;
+      readonly cveLockedUntil: CodecTypes['pg/timestamptz-string@1']['input'] | null;
+      readonly cveSnapshot: CodecTypes['pg/jsonb@1']['input'] | null;
+      readonly cveSyncError: CodecTypes['pg/text@1']['input'] | null;
+      readonly cveSyncedAt: CodecTypes['pg/timestamptz-string@1']['input'] | null;
       readonly defaultBranch: CodecTypes['pg/text@1']['input'] | null;
       readonly fullName: CodecTypes['pg/text@1']['input'];
       readonly id: CodecTypes['pg/int4@1']['input'];
@@ -1852,6 +1864,7 @@ export type StorageColumnTypes = {
       readonly url: CodecTypes['pg/text@1']['output'];
     };
     readonly MonitorCheck: {
+      readonly actuator: CodecTypes['pg/jsonb@1']['output'] | null;
       readonly attempt: CodecTypes['pg/int4@1']['output'];
       readonly checkedAt: CodecTypes['pg/timestamptz-string@1']['output'];
       readonly companyId: CodecTypes['pg/int4@1']['output'];
@@ -2020,6 +2033,11 @@ export type StorageColumnTypes = {
     readonly RepositoryLink: {
       readonly companyId: CodecTypes['pg/int4@1']['output'];
       readonly createdAt: CodecTypes['pg/timestamptz-string@1']['output'];
+      readonly cveAttemptedAt: CodecTypes['pg/timestamptz-string@1']['output'] | null;
+      readonly cveLockedUntil: CodecTypes['pg/timestamptz-string@1']['output'] | null;
+      readonly cveSnapshot: CodecTypes['pg/jsonb@1']['output'] | null;
+      readonly cveSyncedAt: CodecTypes['pg/timestamptz-string@1']['output'] | null;
+      readonly cveSyncError: CodecTypes['pg/text@1']['output'] | null;
       readonly defaultBranch: CodecTypes['pg/text@1']['output'] | null;
       readonly fullName: CodecTypes['pg/text@1']['output'];
       readonly id: CodecTypes['pg/int4@1']['output'];
@@ -2534,6 +2552,7 @@ export type StorageColumnInputTypes = {
       readonly url: CodecTypes['pg/text@1']['input'];
     };
     readonly MonitorCheck: {
+      readonly actuator: CodecTypes['pg/jsonb@1']['input'] | null;
       readonly attempt: CodecTypes['pg/int4@1']['input'];
       readonly checkedAt: CodecTypes['pg/timestamptz-string@1']['input'];
       readonly companyId: CodecTypes['pg/int4@1']['input'];
@@ -2702,6 +2721,11 @@ export type StorageColumnInputTypes = {
     readonly RepositoryLink: {
       readonly companyId: CodecTypes['pg/int4@1']['input'];
       readonly createdAt: CodecTypes['pg/timestamptz-string@1']['input'];
+      readonly cveAttemptedAt: CodecTypes['pg/timestamptz-string@1']['input'] | null;
+      readonly cveLockedUntil: CodecTypes['pg/timestamptz-string@1']['input'] | null;
+      readonly cveSnapshot: CodecTypes['pg/jsonb@1']['input'] | null;
+      readonly cveSyncedAt: CodecTypes['pg/timestamptz-string@1']['input'] | null;
+      readonly cveSyncError: CodecTypes['pg/text@1']['input'] | null;
       readonly defaultBranch: CodecTypes['pg/text@1']['input'] | null;
       readonly fullName: CodecTypes['pg/text@1']['input'];
       readonly id: CodecTypes['pg/int4@1']['input'];
@@ -3327,6 +3351,7 @@ export namespace Models {
     readonly [RelationKeys]?: 'checks' | 'company' | 'service';
   };
   export type public_MonitorCheck = {
+    actuator: CodecTypes['pg/jsonb@1']['output'] | null;
     attempt: CodecTypes['pg/int4@1']['output'];
     checkedAt: CodecTypes['pg/timestamptz-string@1']['output'];
     companyId: CodecTypes['pg/int4@1']['output'];
@@ -3574,6 +3599,11 @@ export namespace Models {
   export type public_RepositoryLink = {
     companyId: CodecTypes['pg/int4@1']['output'];
     createdAt: CodecTypes['pg/timestamptz-string@1']['output'];
+    cveAttemptedAt: CodecTypes['pg/timestamptz-string@1']['output'] | null;
+    cveLockedUntil: CodecTypes['pg/timestamptz-string@1']['output'] | null;
+    cveSnapshot: CodecTypes['pg/jsonb@1']['output'] | null;
+    cveSyncError: CodecTypes['pg/text@1']['output'] | null;
+    cveSyncedAt: CodecTypes['pg/timestamptz-string@1']['output'] | null;
     defaultBranch: CodecTypes['pg/text@1']['output'] | null;
     fullName: CodecTypes['pg/text@1']['output'];
     id: CodecTypes['pg/int4@1']['output'];
@@ -6237,6 +6267,12 @@ type ContractBase = Omit<
             };
             readonly MonitorCheck: {
               columns: {
+                readonly actuator: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly attempt: {
                   readonly dataType: 'pg/int4';
                   readonly codecId: 'pg/int4@1';
@@ -7775,6 +7811,36 @@ type ContractBase = Omit<
                   readonly codecId: 'pg/timestamptz-string@1';
                   readonly nullable: false;
                   readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                  readonly many: false;
+                };
+                readonly cveAttemptedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-string@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly cveLockedUntil: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-string@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly cveSnapshot: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly cveSyncError: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly cveSyncedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-string@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly defaultBranch: {
@@ -12563,6 +12629,10 @@ type ContractBase = Omit<
           };
           readonly MonitorCheck: {
             readonly fields: {
+              readonly actuator: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
               readonly attempt: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
@@ -12649,6 +12719,7 @@ type ContractBase = Omit<
               readonly table: 'MonitorCheck';
               readonly namespaceId: 'public';
               readonly fields: {
+                readonly actuator: { readonly column: 'actuator' };
                 readonly attempt: { readonly column: 'attempt' };
                 readonly checkedAt: { readonly column: 'checkedAt' };
                 readonly companyId: { readonly column: 'companyId' };
@@ -14058,6 +14129,35 @@ type ContractBase = Omit<
                   readonly codecId: 'pg/timestamptz-string@1';
                 };
               };
+              readonly cveAttemptedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-string@1';
+                };
+              };
+              readonly cveLockedUntil: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-string@1';
+                };
+              };
+              readonly cveSnapshot: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly cveSyncError: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly cveSyncedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-string@1';
+                };
+              };
               readonly defaultBranch: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -14103,6 +14203,11 @@ type ContractBase = Omit<
               readonly fields: {
                 readonly companyId: { readonly column: 'companyId' };
                 readonly createdAt: { readonly column: 'createdAt' };
+                readonly cveAttemptedAt: { readonly column: 'cveAttemptedAt' };
+                readonly cveLockedUntil: { readonly column: 'cveLockedUntil' };
+                readonly cveSnapshot: { readonly column: 'cveSnapshot' };
+                readonly cveSyncError: { readonly column: 'cveSyncError' };
+                readonly cveSyncedAt: { readonly column: 'cveSyncedAt' };
                 readonly defaultBranch: { readonly column: 'defaultBranch' };
                 readonly fullName: { readonly column: 'fullName' };
                 readonly id: { readonly column: 'id' };

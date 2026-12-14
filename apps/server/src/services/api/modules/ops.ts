@@ -1,5 +1,8 @@
+import { serviceDiagnosticsSettings } from '../../monitoring/service-diagnostics.js';
+import { actuatorRoot, actuatorSettings } from '../../monitoring/actuator.js';
+import { serviceTelemetry } from '../../monitoring/assessment.js';
 import { z } from 'zod';
-import { and } from '@prisma/orm-postgres/orm-client';
+import { and, or } from '@prisma/orm-postgres/orm-client';
 import { db } from '../../../prisma/db.js';
 import { encryptSecret } from '../../../lib/crypto.js';
 import { badRequest, conflict, displayName, intParam, notFound, ok, pageParams, parseBody, type RouteContext } from '../../../lib/http.js';
@@ -11,6 +14,8 @@ import { activeMaintenanceFor } from '../../incident-engine/maintenance.js';
 
 const severity = z.enum(['sev1', 'sev2', 'sev3', 'sev4']);
 const assertion = z.discriminatedUnion('type', [
+  actuatorSettings,
+  serviceDiagnosticsSettings,
   z.object({ type: z.literal('body_contains'), value: z.string().min(1).max(500) }),
   z.object({ type: z.literal('body_not_contains'), value: z.string().min(1).max(500) }),
   z.object({ type: z.literal('header_equals'), name: z.string().min(1).max(100), value: z.string().max(500) }),
@@ -44,6 +49,24 @@ function shapeMonitor(m: Record<string, unknown> & { headersEncrypted: string | 
   const { headersEncrypted: _secret, lockedUntil: _lock, ...rest } = m;
   // Header values (which may contain credentials) are write-only; only names come back.
   return { ...rest, headerNames: Array.isArray(m.headerNames) ? m.headerNames : [] };
+}
+
+function validateDiagnostics(url: string, method: string, assertions: unknown) {
+  const policies = z.array(assertion).safeParse(assertions ?? []);
+  if (!policies.success) return;
+  const diagnostic = policies.data.filter(policy => policy.type === 'actuator_health' || policy.type === 'service_diagnostics');
+  const policy = diagnostic[0];
+  if (!policy) return;
+  if (diagnostic.length > 1 || method !== 'GET') {
+    throw badRequest('Use one diagnostic assertion with a GET request.');
+  }
+  if (policy.type === 'actuator_health' && !actuatorRoot(url)) {
+    throw badRequest('Use an Actuator /health or health group URL.');
+  }
+  const supportsLimits = policy.type === 'actuator_health' ? policy.collectRuntime : policy.format === 'diagnostics';
+  if (!supportsLimits && [policy.maxPoolPending, policy.maxCpuPercent, policy.minDiskFreeMiB].some(limit => limit !== undefined)) {
+    throw badRequest('Use a diagnostics format with runtime metrics to set runtime limits.');
+  }
 }
 
 function safeUrlOrThrow(url: string) {
@@ -102,6 +125,7 @@ export async function opsRoutes(ctx: RouteContext): Promise<Response | null> {
       const body = await parseBody(ctx, monitorCreate);
       await serviceOf(companyId, body.serviceId);
       safeUrlOrThrow(body.url);
+      validateDiagnostics(body.url, body.method, body.assertions);
       const headers = body.headers ?? {};
       const row = await db.orm.public.Monitor.create({
         companyId,
@@ -133,6 +157,7 @@ export async function opsRoutes(ctx: RouteContext): Promise<Response | null> {
     if (seg[1] === 'test' && method === 'POST') {
       const body = await parseBody(ctx, monitorCreate.partial({ serviceId: true, name: true }));
       safeUrlOrThrow(body.url);
+      validateDiagnostics(body.url, body.method, body.assertions);
       const headers = body.headers ?? {};
       const result = await performCheck({
         ...body,
@@ -148,12 +173,22 @@ export async function opsRoutes(ctx: RouteContext): Promise<Response | null> {
 
     if (seg.length === 2 && method === 'GET') {
       const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
-      const checks = await db.orm.public.MonitorCheck.where((c) => and(c.monitorId.eq(id), c.checkedAt.gte(since))).orderBy((c) => c.checkedAt.asc()).all();
-      return ok({ monitor: shapeMonitor(monitor), stats24h: summarizeChecks(checks), series: bucketize(checks, 15 * 60_000) });
+      const checks = await db.orm.public.MonitorCheck.select('checkedAt', 'status', 'latencyMs').where((c) => and(c.monitorId.eq(id), c.checkedAt.gte(since))).orderBy((c) => c.checkedAt.asc()).all();
+      const hasDiagnostics = Array.isArray(monitor.assertions) && monitor.assertions.some(a =>
+        a && typeof a === 'object' && 'type' in a && (a.type === 'actuator_health' || a.type === 'service_diagnostics')
+      );
+      const latest = hasDiagnostics
+        ? await db.orm.public.MonitorCheck.select('actuator', 'checkedAt').where({ monitorId: id }).orderBy(c => c.checkedAt.desc()).first()
+        : null;
+      const data = latest?.actuator;
+      const portable = data && typeof data === 'object' && 'source' in data;
+      const latestCheck = latest ? { checkedAt: latest.checkedAt, actuator: portable ? null : data, diagnostics: portable ? data : null } : null;
+      return ok({ monitor: shapeMonitor(monitor), latestCheck, stats24h: summarizeChecks(checks), series: bucketize(checks, 15 * 60_000) });
     }
     if (seg.length === 2 && method === 'PATCH') {
       const body = await parseBody(ctx, monitorUpdate);
       if (body.url) safeUrlOrThrow(body.url);
+      validateDiagnostics(body.url ?? monitor.url, body.method ?? monitor.method, body.assertions ?? monitor.assertions);
       const update: Record<string, unknown> = { ...body };
       if (body.headers !== undefined) {
         delete update.headers;
@@ -176,7 +211,7 @@ export async function opsRoutes(ctx: RouteContext): Promise<Response | null> {
     if (seg[2] === 'checks' && method === 'GET') {
       const { limit, offset } = pageParams(searchParams, 100, 500);
       const status = searchParams.get('status');
-      let q = db.orm.public.MonitorCheck.where({ monitorId: id });
+      let q = db.orm.public.MonitorCheck.select('id', 'companyId', 'monitorId', 'serviceId', 'status', 'statusCode', 'latencyMs', 'error', 'attempt', 'checkedAt').where({ monitorId: id });
       if (status) q = q.where({ status: status as never });
       const checks = await q.orderBy((c) => c.checkedAt.desc()).offset(offset).limit(limit).all();
       return ok({ checks });
@@ -184,11 +219,28 @@ export async function opsRoutes(ctx: RouteContext): Promise<Response | null> {
   }
 
   // ================= Service overview, dependencies, map, maintenance status =================
-  if (seg[0] === 'services' && seg[1] && ['overview', 'dependencies', 'metrics'].includes(seg[2] ?? '')) {
+  if (seg[0] === 'services' && seg[1] && ['overview', 'dependencies', 'metrics', 'telemetry', 'github'].includes(seg[2] ?? '')) {
     const id = intParam(seg[1], 'Service');
     const service = await serviceOf(companyId, id);
     if (method === 'GET') ctx.need('services:read');
     else ctx.need('services:manage');
+
+    if (seg[2] === 'github' && method === 'GET') {
+      const repositories = await db.orm.public.RepositoryLink.select('id', 'fullName', 'defaultBranch')
+        .where({ companyId, serviceId: id }).all();
+      const connected = Boolean(await db.orm.public.GitHubConnection.select('id').where({ companyId }).first());
+      const names = repositories.map(r => r.fullName);
+      const recent = (kinds: string[]) => db.orm.public.GitHubEvent
+        .select('id','repository','kind','title','state','url','branch','occurredAt')
+        .where(e => and(e.companyId.eq(companyId), e.repository.in(names), e.kind.in(kinds)))
+        .orderBy(e => e.occurredAt.desc()).limit(20).all();
+      const [runs, security, checks] = names.length ? await Promise.all([
+        recent(['workflow_run']), recent(['dependabot_alert','code_scanning_alert']),
+        recent(['workflow_job','check_run','check_suite','deployment_status']),
+      ]) : [[], [], []];
+      return ok({ repositories, connected, runs, security, checks });
+    }
+    if (seg[2] === 'telemetry' && method === 'GET') return ok(await serviceTelemetry(companyId, id));
 
     if (seg[2] === 'metrics' && method === 'GET') {
       const hours = Math.min(Math.max(Number(searchParams.get('hours')) || 24, 1), 24 * 30);
@@ -464,11 +516,11 @@ export async function recordDeployment(
   d: z.infer<typeof deploymentSchema> & { source: string; createdById?: number | null },
 ) {
   const deployedAt = d.deployedAt ?? new Date().toISOString();
-  if (d.externalId) {
-    const existing = await db.orm.public.Deployment.where({ serviceId: service.id, source: d.source, externalId: d.externalId }).first();
-    if (existing) return db.orm.public.Deployment.where({ id: existing.id }).update({ status: d.status });
-  }
-  const row = await db.orm.public.Deployment.create({
+  const existing = d.externalId ? await db.orm.public.Deployment.where({ serviceId: service.id, source: d.source, externalId: d.externalId }).first() : null;
+  if (existing && (existing.status === d.status || Date.parse(existing.deployedAt) > Date.parse(deployedAt))) return existing;
+  const row = existing ? await db.orm.public.Deployment.where({ id: existing.id }).update({
+    status: d.status, deployedAt, url: d.url ?? existing.url,
+  }) : await db.orm.public.Deployment.create({
     companyId,
     serviceId: service.id,
     environment: d.environment,
@@ -484,13 +536,19 @@ export async function recordDeployment(
     deployedAt,
     createdById: d.createdById ?? null,
   });
-  if (d.status === 'succeeded') await db.orm.public.Service.where({ id: service.id }).update({ currentVersion: d.version, lastDeployedAt: deployedAt });
+  if (!row) throw notFound('Deployment');
+  if (d.status === 'succeeded') {
+    const target = await db.orm.public.Service.where({ id: service.id, companyId }).first();
+    if (target && target.environment === d.environment && (!target.lastDeployedAt || Date.parse(target.lastDeployedAt) <= Date.parse(deployedAt))) {
+      await db.orm.public.Service.where({ id: service.id }).update({ currentVersion: d.version, lastDeployedAt: deployedAt });
+    }
+  }
   // Deployment marker on any open incident of the service.
   const open = await db.orm.public.Incident.where((i) => and(i.serviceId.eq(service.id), i.status.neq('resolved'))).first();
   if (open) {
     await db.orm.public.IncidentEvent.create({ incidentId: open.id, eventType: 'deployment', message: `Deployment ${d.version} to ${d.environment} (${d.status})${d.commitSha ? ` · ${d.commitSha.slice(0, 7)}` : ''}${d.author ? ` by ${d.author}` : ''}`, occurredAt: deployedAt });
   }
-  await emitEvent(companyId, 'deployment.created', { deployment: { id: row.id, version: row.version, environment: row.environment, status: row.status }, service: { id: service.id, name: service.name } });
+  await emitEvent(companyId, existing ? 'deployment.updated' : 'deployment.created', { deployment: { id: row.id, version: row.version, environment: row.environment, status: row.status }, service: { id: service.id, name: service.name } });
   return row;
 }
 
@@ -527,7 +585,7 @@ export async function renderStatusPage(page: { id: number; companyId: number; na
   const services = ids.length ? await db.orm.public.Service.where((s) => and(s.companyId.eq(page.companyId), s.id.in(ids))).all() : [];
   const since = new Date(Date.now() - 90 * 86_400_000).toISOString();
   const checks = ids.length ? await db.orm.public.MonitorCheck.select('serviceId', 'status', 'latencyMs', 'checkedAt').where((c) => and(c.serviceId.in(ids), c.checkedAt.gte(since))).all() : [];
-  const incidents = ids.length ? await db.orm.public.Incident.where((i) => and(i.serviceId.in(ids), i.detectedAt.gte(since))).orderBy((i) => i.detectedAt.desc()).limit(50).all() : [];
+  const incidents = ids.length ? await db.orm.public.Incident.where((i) => and(i.companyId.eq(page.companyId), i.serviceId.in(ids), or(i.source.isNull(), i.source.neq('github')), i.detectedAt.gte(since))).orderBy((i) => i.detectedAt.desc()).limit(50).all() : [];
   const windows = await db.orm.public.MaintenanceWindow.where((w) => and(w.companyId.eq(page.companyId), w.enabled.eq(true), w.endsAt.gte(new Date().toISOString()))).all();
   const publicStatus = (h: string) => (h === 'down' ? 'major_outage' : h === 'degraded' ? 'degraded_performance' : h === 'maintenance' ? 'under_maintenance' : h === 'healthy' ? 'operational' : 'unknown');
   const rows = links

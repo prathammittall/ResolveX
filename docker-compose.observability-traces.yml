@@ -1,0 +1,11 @@
+# Add after docker-compose.observability.yml to forward OTLP traces.
+services:
+  otel-collector:
+    command:
+      - --config=/etc/otelcol-contrib/config.yaml
+      - --config=/etc/otelcol-contrib/traces.yaml
+    environment:
+      RESOLVEX_TRACES_ENDPOINT: ${RESOLVEX_TRACES_ENDPOINT:?set a trusted HTTPS OTLP base URL}
+      RESOLVEX_TRACES_AUTHORIZATION: ${RESOLVEX_TRACES_AUTHORIZATION:-}
+    volumes:
+      - ./observability/otel-traces.yml:/etc/otelcol-contrib/traces.yaml:ro

@@ -1,0 +1,5 @@
+# Replace this file with a per-service routing configuration after creating webhook keys.
+route:
+  receiver: unconfigured
+receivers:
+  - name: unconfigured

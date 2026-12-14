@@ -13,6 +13,7 @@ import { GitHubTab } from './_github';
 type TabId = 'webhooks' | 'keys' | 'github';
 
 const GITHUB_MESSAGES: Record<string, { ok: boolean; text: string }> = {
+  actions: { ok: true, text: 'Open Actions or Activity on a linked repository to inspect failures.' },
   connected: { ok: true, text: 'GitHub connected. You can now link repositories and see live commits and pull requests.' },
   denied: { ok: false, text: 'GitHub did not grant access (the authorization was cancelled or denied). Try connecting again.' },
   invalid: { ok: false, text: 'The GitHub sign-in response could not be verified. Start the connection again from this page.' },
