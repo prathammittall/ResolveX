@@ -1,3 +1,4 @@
+import { recordGithubSignal } from './github-signals.js';
 import { notifyUsers } from '../notify/index.js';
 import { createHmac } from 'node:crypto';
 import { db } from '../../prisma/db.js';
@@ -112,34 +113,52 @@ export async function handleGithubWebhook(rawBody: string, headers: { signature:
     if (!item || !Number.isSafeInteger(id)) return fail(400, 'Missing event identity');
     const state = String(item.conclusion || item.status || item.state || payload.action || 'unknown');
     const attempt = item.run_attempt || 1;
-    const externalId = [fullName, id, attempt, state, payload.action].join(':');
+    const externalId = [fullName, id, attempt, state, payload.action, ...(event.endsWith('_alert') ? [item.updated_at] : [])].join(':');
     const branch = item.head_branch || payload.deployment?.ref;
     const name = item.name || item.rule?.description || item.security_advisory?.summary || payload.deployment?.environment || item.app?.name || event;
-    const title = String(name) + (event === 'workflow_run' ? ' #' + item.run_number + ' · attempt ' + attempt : '');
+    const risk = String(item.security_advisory?.severity || item.rule?.security_severity_level || item.rule?.severity || '').toLowerCase();
+    const details = event.endsWith('_alert') ? [risk, item.security_advisory?.cve_id || item.security_advisory?.ghsa_id, item.dependency?.package?.name, name].filter(Boolean).join(' · ') : name;
+    const title = String(details) + (event === 'workflow_run' ? ' #' + item.run_number + ' · attempt ' + attempt : '');
     const url = typeof item.html_url === 'string' && item.html_url.startsWith('https://github.com/') ? item.html_url : 'https://github.com/' + fullName + '/actions';
-    const data = { title, url, branch, state, author: payload.sender?.login, occurredAt: item.completed_at || item.updated_at || item.created_at };
+    const data = { title, url, branch, state, author: payload.sender?.login, occurredAt: item.completed_at || item.updated_at || item.created_at || new Date().toISOString() };
     const refs = extractTaskRefs(branch, item.display_title, item.head_commit?.message);
-    try {
-      await store(event, externalId, data, refs);
-    } catch (error) {
-      if (!(await db.orm.public.GitHubEvent.where({ companyId, kind:event, externalId }).first())) throw error;
-    }
     const failure = ['workflow_run','deployment_status'].includes(event) && ['failure','error','timed_out','action_required','startup_failure'].includes(state);
     const alert = event.endsWith('_alert') && ['open','reopened'].includes(state);
-    if (failure || alert) {
+    const workflow = event === 'workflow_run' && branch && branch === (payload.repository.default_branch || link.defaultBranch)
+      && ['push','schedule','workflow_dispatch'].includes(item.event);
+    const deployment = event === 'deployment_status' && /^(prod|production)$/i.test(payload.deployment?.environment ?? '');
+    const security = event.endsWith('_alert') && (['high','critical'].includes(risk) || !alert);
+    const actionable = ((workflow || deployment) && (failure || state === 'success')) ||
+      (security && (alert || ['fixed','dismissed','resolved','auto_dismissed'].includes(state)));
+    let incidentId: number | undefined;
+    if (link.serviceId && actionable) {
+      incidentId = await recordGithubSignal({
+        ...data, companyId, serviceId: link.serviceId, repository: fullName, kind: event, refs,
+        stream: workflow ? JSON.stringify([item.workflow_id ?? name, branch, item.event]) :
+          deployment ? String(payload.deployment.environment).toLowerCase() : String(id),
+        identity: externalId, failed: failure || alert, severity: deployment || risk === 'critical' ? 'sev2' : 'sev3',
+      });
+    } else {
+      try {
+        await store(event, externalId, data, refs);
+      } catch (error) {
+        if (!(await db.orm.public.GitHubEvent.where({ companyId, kind:event, externalId }).first())) throw error;
+      }
+    }
+    if ((failure || alert) && (!actionable || !link.serviceId || incidentId)) {
       const connection = await db.orm.public.GitHubConnection.where({ companyId }).first();
       const service = link.serviceId ? await db.orm.public.Service.where({ id:link.serviceId, companyId }).first() : null;
       await notifyUsers(companyId, [connection?.connectedById, service?.ownerId, service?.backupOwnerId], {
         type:'github.failure', title:fullName + ' · ' + state + ' · ' + title,
         body:[branch, item.head_sha, url].filter(Boolean).join(' · '),
-        link:'/dashboard/integrations?github=actions', dedupeKey:['github',companyId,event,externalId].join(':'),
+        link: incidentId ? '/dashboard/incidents/' + incidentId : service ? '/dashboard/services/' + service.id + '#github' : '/dashboard/integrations?github=actions', dedupeKey:['github',companyId,event,externalId].join(':'),
       });
     }
   }
   if (event === 'push') {
     const branch = String(payload.ref ?? '').replace('refs/heads/', '');
     for (const c of (payload.commits ?? []).slice(0, 50)) {
-      await store('commit', c.id, { title: String(c.message).split('\n')[0] ?? '', url: c.url, author: c.author?.username ?? c.author?.name, branch, occurredAt: c.timestamp }, extractTaskRefs(c.message, branch));
+      await store('commit', fullName + ':' + c.id, { title: String(c.message).split('\n')[0] ?? '', url: c.url, author: c.author?.username ?? c.author?.name, branch, occurredAt: c.timestamp }, extractTaskRefs(c.message, branch));
     }
   } else if (event === 'pull_request') {
     const pr = payload.pull_request;
@@ -161,6 +180,7 @@ export async function handleGithubWebhook(rawBody: string, headers: { signature:
         description: d.description ?? null,
         url: s.target_url ?? null,
         externalId: String(d.id),
+        deployedAt: s.created_at || s.updated_at || new Date().toISOString(),
         source: 'github',
       });
     }

@@ -145,6 +145,18 @@ export function githubActions(fullName: string, token: string) {
   return {
     workflows,
     install,
+    async vulnerabilities(page: number) {
+      const alerts = await request<Array<{
+        number: number; html_url: string; dependency: { package: { name: string }; manifest_path: string };
+        security_advisory: { cve_id: string | null; ghsa_id: string; severity: string; summary: string };
+        security_vulnerability?: { first_patched_version?: { identifier: string } | null };
+      }>>('/dependabot/alerts?state=open&per_page=25&page=' + page);
+      return alerts.map(a => ({
+        number: a.number, url: a.html_url, package: a.dependency.package.name, manifest: a.dependency.manifest_path,
+        advisory: a.security_advisory.cve_id ?? a.security_advisory.ghsa_id, severity: a.security_advisory.severity,
+        summary: a.security_advisory.summary, fix: a.security_vulnerability?.first_patched_version?.identifier ?? null,
+      }));
+    },
     async runs(page: number, failed: boolean) {
       const result = await request<{ workflow_runs: Run[]; total_count: number }>(
         `/actions/runs?per_page=25&page=${page}${failed ? '&status=failure' : ''}`,

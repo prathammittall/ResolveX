@@ -1,5 +1,6 @@
 'use client';
 
+import { Vulnerabilities } from './_vulnerabilities';
 import { ActionsModal } from './_actions';
 import React, { useState } from 'react';
 import { Activity, ExternalLink, GitCommit, GitPullRequest, Plus, Rocket, Trash2, Unplug } from 'lucide-react';
@@ -16,7 +17,7 @@ import { EmptyState, ErrorBanner, SectionCard, formatDateTime, timeAgo } from '.
 import { Button, Field, Input, Modal, Pill, Select, SkeletonRows, useApi, useConfirm, useToast } from '../_components/kit';
 import { CopyBox, useProjects, useServices } from '../oncall/_shared';
 
-type Repo = { id: number; fullName: string; projectId: string | null; serviceId: number | null; defaultBranch: string | null; createdAt: string };
+export type Repo = { id: number; fullName: string; projectId: string | null; serviceId: number | null; defaultBranch: string | null; createdAt: string };
 type GitHubState = { configured: boolean; connection: { accountLogin: string; scopes: string | null; createdAt: string } | null; repositories: Repo[]; webhookUrl: string };
 type StoredEvent = { id: number; repository: string; kind: string; externalId: string; title: string; url: string | null; author: string | null; state: string | null; branch: string | null; taskRefs: string[] | null; occurredAt: string };
 type Live =
@@ -95,7 +96,7 @@ function AddRepoModal({ connected, linked, onClose, onAdded }: { connected: bool
             {projects.map((p) => <option key={p.id} value={p.id}>{p.key} · {p.name}</option>)}
           </Select>
         </Field>
-        <Field label="Service" hint="Successful deployment_status events are recorded as deployments of this service.">
+        <Field label="Service" hint="Track deployments, default-branch failures and serious security alerts on this service.">
           <Select value={serviceId} onChange={(e) => setServiceId(e.target.value)}>
             <option value="">No service</option>
             {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -106,11 +107,11 @@ function AddRepoModal({ connected, linked, onClose, onAdded }: { connected: bool
   );
 }
 
-function ActivityModal({ repo, onClose }: { repo: Repo; onClose: () => void }) {
+export function ActivityModal({ repo, onClose }: { repo: Pick<Repo, 'id' | 'fullName'>; onClose: () => void }) {
   const [offset,setOffset] = useState(0);
   const { data, error, loading } = useApi<{ events: StoredEvent[]; live: Live }>(`/api/integrations/github/repositories/${repo.id}/activity?offset=${offset}`);
   const live = data?.live ?? null;
-  const KindIcon = ({ kind }: { kind: string }) => (kind === 'pull_request' ? <GitPullRequest className="h-4 w-4 text-[#6d28d9]" /> : kind === 'deployment' ? <Rocket className="h-4 w-4 text-[#0369a1]" /> : <GitCommit className="h-4 w-4 text-[#5f6b64]" />);
+  const KindIcon = ({ kind }: { kind: string }) => (kind === 'pull_request' ? <GitPullRequest className="h-4 w-4 text-[#6d28d9]" /> : kind === "deployment_status" ? <Rocket className="h-4 w-4 text-[#0369a1]" /> : <GitCommit className="h-4 w-4 text-[#5f6b64]" />);
   return (
     <Modal open wide onClose={onClose} title={`Activity · ${repo.fullName}`}>
       {error && <ErrorBanner message={error} />}
@@ -132,6 +133,7 @@ function ActivityModal({ repo, onClose }: { repo: Repo; onClose: () => void }) {
                         {e.url ? <a href={e.url} target="_blank" rel="noopener noreferrer" className="hover:underline">{e.title}</a> : e.title}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#5f6b64]">
+                        <span>{e.kind.replaceAll("_", " ")}</span>
                         {e.author && <span>{e.author}</span>}
                         {e.branch && <span className="font-mono">{e.branch}</span>}
                         {e.state && <Pill>{e.state}</Pill>}
@@ -204,6 +206,7 @@ export function GitHubTab({ admin }: { admin: boolean }) {
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState<{ fullName: string; secret: string } | null>(null);
   const [actions, setActions] = useState<Repo | null>(null);
+  const [security, setSecurity] = useState<Repo | null>(null);
   const [activity, setActivity] = useState<Repo | null>(null);
 
   async function connect() {
@@ -314,6 +317,7 @@ export function GitHubTab({ admin }: { admin: boolean }) {
                   </Select>
                 </label>
                 <div className="flex gap-1">
+                  {data.connection && <Button size="sm" variant="secondary" onClick={() => setSecurity(r)}>CVEs</Button>}
                   {data.connection && <Button size="sm" onClick={() => setActions(r)}>Actions</Button>}
                   <Button size="sm" variant="secondary" onClick={() => setActivity(r)}><Activity className="h-3.5 w-3.5" /> Activity</Button>
                   {admin && <button type="button" aria-label={`Unlink ${r.fullName}`} onClick={() => removeRepo(r)} className="rounded-lg p-1.5 text-[#5f6b64] hover:bg-[#fee2e2] hover:text-[#dc2626]"><Trash2 className="h-4 w-4" /></button>}
@@ -348,6 +352,7 @@ export function GitHubTab({ admin }: { admin: boolean }) {
           </div>
         )}
       </Modal>
+      {security && <Vulnerabilities repo={security} onClose={() => setSecurity(null)} />}
       {actions && <ActionsModal repo={actions} admin={admin} onClose={() => setActions(null)} />}
       {activity && <ActivityModal repo={activity} onClose={() => setActivity(null)} />}
     </div>

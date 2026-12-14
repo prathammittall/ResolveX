@@ -132,6 +132,8 @@ export interface IncidentEscalationItem {
 }
 
 export interface AlertItem {
+  message?: string;
+  eventType?: string | null;
   id: number;
   serviceId: number;
   serviceName: string;

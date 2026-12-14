@@ -1,4 +1,5 @@
 import { and } from '@prisma/orm-postgres/orm-client';
+import { emitEvent } from '../integrations/webhooks.js';
 import { db as defaultDb } from '../../prisma/db.js';
 import type { WebhookAuthHeaders } from './auth.js';
 import { authenticateWebhookKey } from './webhook-keys.js';
@@ -138,7 +139,9 @@ async function finalizeAlert(
   args: { alertId: number; companyId: number; provider: AlertProvider; payload: AlertWebhookPayload },
 ): Promise<AlertProcessResult> {
   try {
-    return await client.transaction(async (tx) => {
+    let change: { service: { id: number; name: string; healthStatus: string; previous: string } } | undefined;
+    let statusChange: { incident: { id: number; title: string; status: string } } | undefined;
+    const result = await client.transaction(async (tx) => {
       const service = await tx.orm.public.Service.where({ id: args.payload.serviceId })
         .forNoKeyUpdate()
         .first();
@@ -165,25 +168,24 @@ async function finalizeAlert(
 
       const occurredAt = args.payload.occurredAt ?? new Date().toISOString();
 
-      if (args.payload.eventType === 'recovery') {
-        return handleRecovery(tx, {
-          evidenceOnly: args.provider === ALERTMANAGER_PROVIDER,
-          alert,
-          service,
-          companyId: service.companyId,
-          payload: args.payload,
-          occurredAt,
-        });
+      const before = await tx.orm.public.Incident.where(i => and(i.serviceId.eq(service.id), i.status.neq('resolved'))).first();
+      const input = { alert, service, companyId: service.companyId, payload: args.payload, occurredAt };
+      const processed = args.payload.eventType === 'recovery'
+        ? await handleRecovery(tx, { ...input, evidenceOnly: args.provider === ALERTMANAGER_PROVIDER })
+        : await handleFiring(tx, input);
+      const current = await tx.orm.public.Service.where({ id: service.id }).first();
+      if (current && current.healthStatus !== service.healthStatus) {
+        change = { service: { id: service.id, name: service.name, healthStatus: current.healthStatus, previous: service.healthStatus } };
       }
-
-      return handleFiring(tx, {
-        alert,
-        service,
-        companyId: service.companyId,
-        payload: args.payload,
-        occurredAt,
-      });
+      if (before) {
+        const after = await tx.orm.public.Incident.where({ id: before.id }).first();
+        if (after && after.status !== before.status) statusChange = { incident: { id: after.id, title: after.title, status: after.status } };
+      }
+      return processed;
     });
+    if (change) await emitEvent(args.companyId, 'service.health_changed', { ...change, incidentId: result.incidentId });
+    if (statusChange) await emitEvent(args.companyId, 'incident.status_changed', statusChange);
+    return result;
   } catch (error) {
     if (error instanceof AlertProcessingError) {
       throw error;
@@ -205,7 +207,7 @@ type Tx = Parameters<Parameters<DbClient['transaction']>[0]>[0];
 async function handleFiring(
   tx: Tx,
   args: {
-    alert: { id: number };
+    alert: { id: number; provider?: string };
     service: { id: number; companyId: number; name: string };
     companyId: number;
     payload: AlertWebhookPayload;
@@ -227,6 +229,7 @@ async function handleFiring(
         description: args.payload.message,
         severity: args.payload.severity,
         status: 'open',
+        source: args.alert.provider ?? 'webhook',
         detectedAt: args.occurredAt,
       });
       outcome = 'incident_created';
@@ -320,7 +323,7 @@ async function handleRecovery(
   tx: Tx,
   args: {
     evidenceOnly: boolean;
-    alert: { id: number };
+    alert: { id: number; provider?: string };
     service: { id: number; companyId: number };
     companyId: number;
     payload: AlertWebhookPayload;
@@ -353,7 +356,7 @@ async function handleRecovery(
 
     // Move toward mitigated when still early in the workflow, but never auto-resolve in v1.
     if (
-      verifiedRecovery &&
+      verifiedRecovery && incident.source !== 'github' &&
       !AUTO_RESOLVE_ON_RECOVERY &&
       (incident.status === 'open' ||
         incident.status === 'acknowledged' ||

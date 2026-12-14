@@ -70,9 +70,8 @@ export async function integrationRoutes(ctx: RouteContext): Promise<Response | n
       return ok({ secret });
     }
     if (seg[2] === 'test' && method === 'POST') {
-      const { emitEvent } = await import('../../integrations/webhooks.js');
+      if (!endpoint.enabled) throw badRequest('Enable the endpoint before testing it.');
       await db.orm.public.WebhookDelivery.create({ companyId, endpointId: id, event: 'ping', eventId: `ping-${randomBytes(8).toString('hex')}`, payload: { event: 'ping', data: { message: 'ResolveX test delivery' }, createdAt: new Date().toISOString() } as never, status: 'pending', nextAttemptAt: new Date().toISOString() });
-      void emitEvent;
       return ok({ queued: true });
     }
     if (seg[2] === 'deliveries' && method === 'GET') {
@@ -81,6 +80,7 @@ export async function integrationRoutes(ctx: RouteContext): Promise<Response | n
       return ok({ deliveries: rows });
     }
     if (seg[2] === 'deliveries' && seg[3] && seg[4] === 'retry' && method === 'POST') {
+      if (!endpoint.enabled) throw badRequest('Enable the endpoint before retrying.');
       const deliveryId = intParam(seg[3], 'Delivery');
       const d = await db.orm.public.WebhookDelivery.where({ id: deliveryId, endpointId: id }).first();
       if (!d) throw notFound('Delivery');
@@ -164,6 +164,7 @@ export async function integrationRoutes(ctx: RouteContext): Promise<Response | n
           if (seg[5] === 'workflows') return ok({ workflows: await actions.workflows() });
           const page = Number(searchParams.get('page') || 1);
           if (!Number.isSafeInteger(page) || page < 1) throw badRequest('Invalid page');
+          if (seg[5] === 'vulnerabilities') return ok({ alerts: await actions.vulnerabilities(page) });
           return ok(await actions.runs(page, searchParams.get('failed') === '1'));
         }
         if (method !== 'POST' || seg.length !== 5) throw badRequest('Unsupported Actions request');

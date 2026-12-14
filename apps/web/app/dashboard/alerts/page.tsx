@@ -33,7 +33,9 @@ export default function AlertsPage() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<AlertProcessingStatus | 'all'>('all');
 
+  const [serviceId,setServiceId] = useState('');
   useEffect(() => {
+    setServiceId(new URLSearchParams(window.location.search).get('serviceId') ?? '');
     (async () => {
       setLoading(true);
       setError(null);
@@ -48,7 +50,7 @@ export default function AlertsPage() {
     })();
   }, []);
 
-  const filtered = alerts.filter((a) => status === 'all' || a.processingStatus === status);
+  const filtered = alerts.filter((a) => (!serviceId || String(a.serviceId) === serviceId) && (status === 'all' || a.processingStatus === status));
 
   if (loading) return <PageLoader />;
 
@@ -57,7 +59,8 @@ export default function AlertsPage() {
       <div className="border-b border-[#dfdbcc] pb-5">
         <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#14201a]">Alerts</h1>
         <p className="mt-1 text-sm text-[#5f6b64]">
-          Raw telemetry and alert webhooks ingested across all configured services and endpoints.
+          GitHub incident signals, Alertmanager and service webhooks.
+          {serviceId && <Link href="/dashboard/alerts" onClick={() => setServiceId('')} className="ml-2 underline">Clear service filter</Link>}
         </p>
       </div>
 
@@ -98,7 +101,7 @@ export default function AlertsPage() {
               <thead>
                 <tr className="border-b border-[#dfdbcc] bg-[#fbfaf6] text-xs font-bold uppercase tracking-wide text-[#5f6b64]">
                   <th className="px-5 py-3">Service</th>
-                  <th className="px-5 py-3">Event ID</th>
+                  <th className="px-5 py-3">Source and evidence</th>
                   <th className="px-5 py-3">Status</th>
                   <th className="hidden px-5 py-3 sm:table-cell">Incident</th>
                   <th className="hidden px-5 py-3 md:table-cell">Received</th>
@@ -108,10 +111,12 @@ export default function AlertsPage() {
                 {filtered.map((a) => (
                   <tr key={a.id} className="transition hover:bg-[#f6f4ec]">
                     <td className="px-5 py-3.5">
-                      <span className="font-bold text-[#14201a]">{a.serviceName}</span>
+                      <Link href={`/dashboard/services/${a.serviceId}`} className="font-bold text-[#14201a] hover:underline">{a.serviceName}</Link>
                     </td>
                     <td className="px-5 py-3.5">
-                      <span className="font-mono text-xs text-[#5f6b64]">{a.providerEventId}</span>
+                      <strong>{a.provider} · {a.eventType}</strong>
+                      <p className="max-w-md break-words">{a.message}</p>
+                      <span className="break-all font-mono text-xs text-[#5f6b64]">{a.providerEventId}</span>
                     </td>
                     <td className="px-5 py-3.5">
                       <AlertStatusBadge status={a.processingStatus} />

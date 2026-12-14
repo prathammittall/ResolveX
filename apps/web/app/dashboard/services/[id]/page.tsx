@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useCallback, useMemo, useState } from 'react';
+import { ServiceGithub } from './ServiceGithub';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { Activity, ArrowLeft, BookOpen, ExternalLink, FileText, GitBranch, KeyRound, Pencil, Play, Plus, Rocket, Trash2, Wrench } from 'lucide-react';
@@ -43,8 +44,13 @@ export default function ServiceOverviewPage() {
   const canMonitors = can(user?.role, 'monitors:manage');
   const canDeploy = can(user?.role, 'deployments:create');
 
-  const svc = useApi<{ service: ServiceItem; alertCount: number }>(id ? `/api/services/${id}` : null);
-  const ov = useApi<Overview>(id ? `/api/services/${id}/overview` : null);
+  const [tick, setTick] = useState(0);
+  const svc = useApi<{ service: ServiceItem; alertCount: number }>(id ? `/api/services/${id}` : null, [tick]);
+  useEffect(() => {
+    const timer = window.setInterval(() => { if (!document.hidden) setTick(n => n + 1); }, 60000);
+    return () => clearInterval(timer);
+  }, []);
+  const ov = useApi<Overview>(id ? `/api/services/${id}/overview` : null, [tick]);
   const [range, setRange] = useState<Range>('24');
   const metrics = useApi<Metrics>(id ? `/api/services/${id}/metrics?hours=${range}` : null);
   const service = svc.data?.service;
@@ -207,6 +213,7 @@ export default function ServiceOverviewPage() {
       </div>
 
       <ServiceTelemetry key={service.id} serviceId={service.id} />
+      <ServiceGithub key={"github-" + service.id} serviceId={service.id} admin={can(user?.role, "integrations:manage")} tick={tick} />
 
       <SectionCard
         title="Response time"
@@ -288,7 +295,7 @@ export default function ServiceOverviewPage() {
       </SectionCard>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <SectionCard title="Incidents" subtitle="Most recent 20">
+        <SectionCard title="Incidents" subtitle="Most recent 20" action={<Link href={`/dashboard/alerts?serviceId=${service.id}`} className="text-xs font-semibold text-[#177a43] hover:underline">Alerts ({svc.data?.alertCount ?? 0})</Link>}>
           {!o || o.incidents.length === 0 ? (
             <p className="py-4 text-center text-sm text-[#5f6b64]">No incidents recorded for this service.</p>
           ) : (

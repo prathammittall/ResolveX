@@ -45,6 +45,8 @@ export async function listAlerts(
       serviceName: serviceName.get(a.serviceId) ?? 'Unknown',
       incidentId: a.incidentId,
       provider: a.provider,
+      message: String((a.payload as { message?: string } | null)?.message ?? '').slice(0, 350),
+      eventType: (a.payload as { eventType?: string } | null)?.eventType ?? null,
       providerEventId: a.providerEventId,
       processingStatus: a.processingStatus,
       receivedAt: a.receivedAt,

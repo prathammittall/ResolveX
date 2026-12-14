@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and } from '@prisma/orm-postgres/orm-client';
 import { db } from '../../prisma/db.js';
 import { decryptSecret, hmacSha256Hex } from '../../lib/crypto.js';
+import { isUniqueViolation } from '../incident-engine/errors.js';
 import { log } from '../../lib/logger.js';
 import { safeRequest } from '../../lib/safe-http.js';
 
@@ -13,6 +14,9 @@ export const WEBHOOK_EVENTS = [
   'incident.resolved',
   'service.health_changed',
   'deployment.created',
+  'deployment.updated',
+  'github.failure',
+  'github.recovered',
   'task.created',
   'task.updated',
   'postmortem.published',
@@ -39,8 +43,8 @@ export async function emitEvent(companyId: number, event: WebhookEvent, data: Re
           status: 'pending',
           nextAttemptAt: new Date().toISOString(),
         });
-      } catch {
-        // Duplicate (endpointId, eventId): already queued.
+      } catch (error) {
+        if (!isUniqueViolation(error)) log.error('webhooks.queue_failed', { event, endpointId: endpoint.id });
       }
     }
   } catch (error) {
@@ -56,8 +60,8 @@ export async function attemptDelivery(deliveryId: number): Promise<void> {
   if (!delivery) return;
   const endpoint = await db.orm.public.WebhookEndpoint.where({ id: delivery.endpointId }).first();
   const attempts = delivery.attempts + 1;
-  if (!endpoint) {
-    await db.orm.public.WebhookDelivery.where({ id: delivery.id }).update({ status: 'failed', attempts, error: 'Endpoint deleted', nextAttemptAt: null });
+  if (!endpoint || !endpoint.enabled) {
+    await db.orm.public.WebhookDelivery.where({ id: delivery.id }).update({ status: 'failed', attempts, error: endpoint ? 'Endpoint disabled' : 'Endpoint deleted', nextAttemptAt: null });
     return;
   }
   const body = JSON.stringify(delivery.payload);

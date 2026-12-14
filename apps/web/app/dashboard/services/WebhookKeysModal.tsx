@@ -105,10 +105,33 @@ export default function WebhookKeysModal({
         </div>
 
         <p className="mt-4 rounded-xl bg-[#eeebe0]/60 border border-[#dfdbcc] p-3 text-xs leading-relaxed text-[#3d4a42]">
-          Send telemetry and alerts with <code className="font-mono font-bold text-[#14201a]">POST {apiBase}/api/webhooks/alerts</code> and header{' '}
+          Send firing and recovery alerts with <code className="font-mono font-bold text-[#14201a]">POST {apiBase}/api/webhooks/alerts</code> and header{' '}
           <code className="font-mono text-[#177a43]">Authorization: Bearer &lt;key&gt;</code>. Each key is strictly scoped to this service.
         </p>
 
+        <details className="mt-3 rounded-xl border border-[#dfdbcc] p-3 text-xs">
+          <summary className="cursor-pointer font-semibold">Connect Alertmanager or deployment webhooks</summary>
+          <p className="mt-2">POST deployment updates to <code>{apiBase}/api/webhooks/deployments</code> with serviceId {service.id} and the same bearer authentication.</p>
+          <p className="my-2">For Prometheus, merge this route and receiver into Alertmanager. Use an API origin reachable from Alertmanager and mount the key at the file path below. The default receiver alone sends nothing.</p>
+          <pre className="overflow-x-auto rounded-lg bg-[#eeebe0] p-3">{`route:
+  receiver: unconfigured
+  group_by: [resolvex_company_id, resolvex_service_id, alertname]
+  routes:
+    - receiver: resolvex-${service.id}
+      matchers:
+        - 'resolvex_company_id = "${service.companyId}"'
+        - 'resolvex_service_id = "${service.id}"'
+receivers:
+  - name: unconfigured
+  - name: resolvex-${service.id}
+    webhook_configs:
+      - url: ${apiBase}/api/webhooks/alertmanager
+        send_resolved: true
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /run/secrets/resolvex_service_${service.id}`}</pre>
+        </details>
         {error && <div className="mt-4"><ErrorBanner message={error} /></div>}
 
         {secret && (

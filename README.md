@@ -1,4 +1,5 @@
 # ResolveX
+> For current service integrations, incident policy and deployment checks, see the [integration audit](docs/INTEGRATION_AUDIT.md).
 
 > **An advanced Jira with built-in API endpoint monitoring and automated incident alerts.**
 

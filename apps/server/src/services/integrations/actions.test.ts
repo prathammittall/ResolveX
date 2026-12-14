@@ -105,3 +105,17 @@ it('lists every workflow page and reports denied changes', async () => {
   expect(template('ci')).toContain('test build');
   expect(template('quality')).toContain('lint check-types');
 });
+
+it('separates live Dependabot findings from unavailable security data', async () => {
+  const request = vi.fn().mockResolvedValueOnce(Response.json([{
+    number: 42, html_url: 'https://github.com/org/repo/security/dependabot/42',
+    dependency: {package:{name:'sample'},manifest_path:'package-lock.json'},
+    security_advisory: {cve_id:null,ghsa_id:'GHSA-example',severity:'high',summary:'Example'},
+    security_vulnerability: {first_patched_version:{identifier:'1.2.3'}},
+  }])).mockResolvedValueOnce(Response.json({message:'Unavailable'},{status:403}));
+  vi.stubGlobal('fetch',request);
+  const actions = githubActions('org/repo','token');
+  expect(await actions.vulnerabilities(2)).toMatchObject([{advisory:'GHSA-example',package:'sample',fix:'1.2.3'}]);
+  expect(request.mock.calls[0]?.[0]).toContain('state=open&per_page=25&page=2');
+  await expect(actions.vulnerabilities(1)).rejects.toThrow('403');
+});
