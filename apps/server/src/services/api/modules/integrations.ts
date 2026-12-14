@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { db } from '../../../prisma/db.js';
 import { decryptSecret, encryptSecret, randomToken, sha256 } from '../../../lib/crypto.js';
-import { badRequest, conflict, intParam, notFound, ok, pageParams, parseBody, type RouteContext } from '../../../lib/http.js';
+import { HttpError, badRequest, conflict, intParam, notFound, ok, pageParams, parseBody, type RouteContext } from '../../../lib/http.js';
 import { assertSafeUrl, UnsafeTargetError } from '../../../lib/safe-http.js';
 import { attemptDelivery, WEBHOOK_EVENTS } from '../../integrations/webhooks.js';
 import { canAssignRole, ROLES, type Role } from '../../org/permissions.js';
@@ -40,10 +40,17 @@ export async function integrationRoutes(ctx: RouteContext): Promise<Response | n
 
   if (seg[0] === 'vulnerabilities' && seg.length === 1) {
     ctx.need('incidents:read');
-    if (method === 'GET') return ok(await listCves(companyId));
-    if (method === 'POST') {
-      await syncCompanyCves(companyId);
-      return ok({ queued: true }, 202);
+    try {
+      if (method === 'GET') return ok(await listCves(companyId));
+      if (method === 'POST') {
+        await syncCompanyCves(companyId);
+        return ok({ queued: true }, 202);
+      }
+    } catch (error) {
+      if (error instanceof Error && /column .*cve(?:Snapshot|AttemptedAt|LockedUntil|SyncedAt|SyncError).*does not exist/i.test(error.message)) {
+        throw new HttpError('CVE_MIGRATION_REQUIRED', 'The CVE database migration is required. Run npm run db:migrate --workspace=server against the API database.', 503);
+      }
+      throw error;
     }
   }
 
@@ -164,7 +171,9 @@ export async function integrationRoutes(ctx: RouteContext): Promise<Response | n
     }
     if (sub === 'repositories' && seg[3]) {
       const id = intParam(seg[3], 'Repository');
-      const repo = await db.orm.public.RepositoryLink.where({ id, companyId }).first();
+      const repo = await db.orm.public.RepositoryLink
+        .select('id', 'fullName', 'projectId', 'serviceId', 'webhookSecretEncrypted')
+        .where({ id, companyId }).first();
       if (!repo) throw notFound('Repository');
       if (seg[4] === 'actions') {
         const conn = await db.orm.public.GitHubConnection.where({ companyId }).first();

@@ -89,6 +89,8 @@ export function githubActions(fullName: string, token: string) {
         'user-agent': 'ResolveX',
       },
       body: body === undefined ? undefined : JSON.stringify(body),
+    }).catch(() => {
+      throw new HttpError('GITHUB_UNREACHABLE', 'ResolveX could not reach the GitHub API. Check server connectivity and try again.', 502);
     });
     if (!res.ok) {
       const message = await res
@@ -102,7 +104,10 @@ export function githubActions(fullName: string, token: string) {
       );
     }
     onResponse?.(res);
-    return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+    if (res.status === 204) return undefined as T;
+    return res.json().catch(() => {
+      throw new HttpError('GITHUB_INVALID_RESPONSE', 'GitHub returned an unreadable response. Try again shortly.', 502);
+    }) as Promise<T>;
   }
 
   async function workflows() {
@@ -158,6 +163,9 @@ export function githubActions(fullName: string, token: string) {
         const match = link?.split(',').find(part => /rel="next"/.test(part))?.match(/<([^>]+)>/);
         if (match?.[1]) { try { next = new URL(match[1]).searchParams.get('after'); } catch { next = null; } }
       });
+      if (!Array.isArray(alerts) || alerts.some(alert => !alert?.security_advisory || !alert.dependency?.package)) {
+        throw new HttpError('GITHUB_INVALID_RESPONSE', 'GitHub returned incomplete Dependabot alert data. Try again shortly.', 502);
+      }
       return { alerts: alerts.map(a => ({
         state: a.state, updatedAt: a.updated_at,
         number: a.number, url: a.html_url, package: a.dependency.package.name, manifest: a.dependency.manifest_path,

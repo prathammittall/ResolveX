@@ -89,7 +89,9 @@ export async function handleGithubWebhook(rawBody: string, headers: { signature:
   }
   const fullName: string | undefined = payload.repository?.full_name;
   if (!fullName || !headers.signature?.startsWith('sha256=')) return fail(401, 'Missing signature');
-  const links = await db.orm.public.RepositoryLink.where({ fullName }).all();
+  const links = await db.orm.public.RepositoryLink
+    .select('companyId', 'serviceId', 'defaultBranch', 'webhookSecretEncrypted')
+    .where({ fullName }).all();
   // Find the link whose secret verifies the signature (a repo may be linked by more than one org).
   const link = links.find((l) => {
     try {

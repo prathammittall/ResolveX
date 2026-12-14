@@ -11,6 +11,7 @@ vi.mock('../../prisma/db.js', () => ({
     orm: {
       public: {
         RepositoryLink: {
+          select() { return this; },
           where: () => ({ all: async () => [{ companyId: 2, webhookSecretEncrypted: encryptSecret('test-secret') }] }),
         },
         GitHubConnection: { where: () => ({ first: async () => ({ connectedById: 7 }) }) },
@@ -118,4 +119,16 @@ it('separates live Dependabot findings from unavailable security data', async ()
   expect(await actions.vulnerabilities('cursor')).toMatchObject({alerts:[{advisory:'GHSA-example',package:'sample',fix:'1.2.3'}]});
   expect(request.mock.calls[0]?.[0]).toContain('state=open&per_page=25&after=cursor');
   await expect(actions.vulnerabilities()).rejects.toThrow('403');
+});
+
+it('reports connection and malformed Dependabot responses as upstream errors', async () => {
+  const request = vi.fn()
+    .mockRejectedValueOnce(new TypeError('fetch failed'))
+    .mockResolvedValueOnce(new Response('<html>proxy response</html>'))
+    .mockResolvedValueOnce(Response.json({ unexpected: true }));
+  vi.stubGlobal('fetch', request);
+  const actions = githubActions('org/repo', 'token');
+  await expect(actions.vulnerabilities()).rejects.toMatchObject({ code: 'GITHUB_UNREACHABLE', status: 502 });
+  await expect(actions.vulnerabilities()).rejects.toMatchObject({ code: 'GITHUB_INVALID_RESPONSE', status: 502 });
+  await expect(actions.vulnerabilities()).rejects.toMatchObject({ code: 'GITHUB_INVALID_RESPONSE', status: 502 });
 });
