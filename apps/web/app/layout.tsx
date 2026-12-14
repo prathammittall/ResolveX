@@ -28,7 +28,7 @@ export default function RootLayout({
         {/* Apply the saved theme before first paint. Defaults to white/light mode. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `try{if(location.pathname.indexOf('/dashboard')===0){var t=localStorage.getItem('rx-theme');document.documentElement.dataset.theme=(t==='dark'?'dark':'light')}}catch(e){}`,
+            __html: `try{var t=localStorage.getItem('rx-theme');document.documentElement.dataset.theme=(t==='dark'?'dark':'light')}catch(e){}`,
           }}
         />
       </head>

@@ -25,6 +25,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { ThemeToggle, useTheme } from '../lib/theme';
 import EcosystemBar from './home/EcosystemBar';
 import HowItWorks from './home/HowItWorks';
 import InteractiveSimulator from './home/InteractiveSimulator';
@@ -51,6 +52,7 @@ export function ResolveXLogoMark({ className = "w-6 h-6" }: { className?: string
 export default function ResolveXLanding() {
   const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const theme = useTheme();
 
   return (
     <div className="min-h-screen bg-[#f6f4ec] text-[#14201a] selection:bg-[#c6f36b] selection:text-[#14201a] flex flex-col justify-between overflow-x-hidden">
@@ -79,6 +81,7 @@ export default function ResolveXLanding() {
 
           {/* Right Action Buttons */}
           <div className="hidden sm:flex items-center gap-3">
+            <ThemeToggle pref={theme.pref} onChange={theme.set} />
             <Link
               href="/login"
               className="text-sm font-bold text-[#3d4a42] hover:text-[#14201a] px-3.5 py-2 transition"
@@ -143,6 +146,10 @@ export default function ResolveXLanding() {
               FAQ
             </a>
             <div className="pt-4 border-t border-[#dfdbcc] flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#5f6b64]">Appearance</span>
+                <ThemeToggle pref={theme.pref} onChange={theme.set} className="rounded-xl p-2 text-[#3d4a42] bg-[#eeebe0]" />
+              </div>
               <Link
                 href="/login"
                 className="btn-kizupi-white w-full py-2.5 text-center text-sm"
