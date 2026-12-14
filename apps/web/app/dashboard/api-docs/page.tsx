@@ -228,6 +228,7 @@ const CATALOGUE: Group[] = [
       { method: 'GET', path: '/integrations/github', notes: '{ configured, connection, repositories, webhookUrl }' },
       { method: 'POST', path: '/integrations/github/connect', notes: '→ { url } (OAuth)' },
       { method: 'DELETE', path: '/integrations/github/connection' },
+      { method: 'GET', path: '/integrations/github/available-repositories?page=1', notes: 'List repositories available to the connected account (integration managers).' },
       { method: 'POST', path: '/integrations/github/repositories', notes: '{ fullName, projectId, serviceId } — returns webhookSecret once' },
       { method: 'PATCH', path: '/integrations/github/repositories/:id' },
       { method: 'DELETE', path: '/integrations/github/repositories/:id' },

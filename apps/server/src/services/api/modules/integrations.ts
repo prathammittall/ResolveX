@@ -1,3 +1,4 @@
+import { listGithubRepositories, repositoryName, verifyGithubRepository } from '../../integrations/github-repositories.js';
 import { checks, githubActions } from '../../integrations/actions.js';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -129,16 +130,25 @@ export async function integrationRoutes(ctx: RouteContext): Promise<Response | n
       await db.orm.public.GitHubConnection.where({ companyId }).delete();
       return ok();
     }
+    if (sub === 'available-repositories' && method === 'GET' && seg.length === 3) {
+      ctx.need('integrations:manage');
+      const conn = await db.orm.public.GitHubConnection.where({ companyId }).first();
+      if (!conn) throw badRequest('Connect GitHub first.');
+      const page = intParam(searchParams.get('page') ?? '1', 'Page');
+      return ok(await listGithubRepositories(decryptSecret(conn.accessTokenEncrypted), page));
+    }
     if (sub === 'repositories' && method === 'POST' && seg.length === 3) {
-      const body = await parseBody(ctx, z.object({ fullName: z.string().regex(/^[\w.-]+\/[\w.-]+$/), projectId: z.string().uuid().nullable().optional(), serviceId: z.number().int().positive().nullable().optional() }).strict());
-      const clash = await db.orm.public.RepositoryLink.where({ companyId, fullName: body.fullName }).first();
-      if (clash) throw conflict('This repository is already linked');
+      const body = await parseBody(ctx, z.object({ fullName: repositoryName, projectId: z.string().uuid().nullable().optional(), serviceId: z.number().int().positive().nullable().optional() }).strict());
+      const conn = await db.orm.public.GitHubConnection.where({ companyId }).first();
+      const verified = await verifyGithubRepository(body.fullName, conn ? decryptSecret(conn.accessTokenEncrypted) : undefined);
+      const links = await db.orm.public.RepositoryLink.select('fullName').where({ companyId }).all();
+      if (links.some(link => link.fullName.toLowerCase() === verified.fullName.toLowerCase())) throw conflict('This repository is already linked');
       if (body.serviceId) {
         const s = await db.orm.public.Service.where({ id: body.serviceId, companyId }).first();
         if (!s) throw notFound('Service');
       }
       const secret = randomToken('', 24);
-      const row = await db.orm.public.RepositoryLink.create({ companyId, fullName: body.fullName, projectId: body.projectId ?? null, serviceId: body.serviceId ?? null, webhookSecretEncrypted: encryptSecret(secret) });
+      const row = await db.orm.public.RepositoryLink.create({ companyId, fullName: verified.fullName, defaultBranch: verified.defaultBranch, projectId: body.projectId ?? null, serviceId: body.serviceId ?? null, webhookSecretEncrypted: encryptSecret(secret) });
       // Shown once: paste into the repository's webhook settings (content type JSON).
       return ok({ repository: { id: row.id, fullName: row.fullName }, webhookSecret: secret }, 201);
     }

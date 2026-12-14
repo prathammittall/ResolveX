@@ -29,25 +29,30 @@ function webhookTarget(url: string) {
   return url.startsWith('/') && typeof window !== 'undefined' ? `${window.location.origin}${url}` : url;
 }
 
-function AddRepoModal({ onClose, onAdded }: { onClose: () => void; onAdded: (fullName: string, secret: string) => void }) {
+function AddRepoModal({ connected, linked, onClose, onAdded }: { connected: boolean; linked: Repo[]; onClose: () => void; onAdded: (fullName: string, secret: string) => void }) {
   const toast = useToast();
   const projects = useProjects();
   const services = useServices();
   const [fullName, setFullName] = useState('');
+  const [page, setPage] = useState(1);
+  const available = useApi<{ repositories: Array<{ id: number; fullName: string; private: boolean }>; hasNextPage: boolean }>(
+    connected ? `/api/integrations/github/available-repositories?page=${page}` : null,
+  );
+  const alreadyLinked = new Set(linked.map(repo => repo.fullName.toLowerCase()));
   const [projectId, setProjectId] = useState('');
   const [serviceId, setServiceId] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function save() {
-    const name = fullName.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/\/$/, '');
-    if (!/^[\w.-]+\/[\w.-]+$/.test(name)) return setError('Enter the repository as owner/name, e.g. acme/payments-api.');
+    const name = connected ? fullName : fullName.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/$/, '').replace(/\.git$/, '');
+    if (!name) return;
     setSaving(true);
     setError(null);
     try {
-      const res = await api.post<{ webhookSecret: string }>('/api/integrations/github/repositories', { fullName: name, projectId: projectId || null, serviceId: serviceId ? Number(serviceId) : null });
+      const res = await api.post<{ repository: { fullName: string }; webhookSecret: string }>('/api/integrations/github/repositories', { fullName: name, projectId: projectId || null, serviceId: serviceId ? Number(serviceId) : null });
       toast.success('Repository linked');
-      onAdded(name, res.webhookSecret);
+      onAdded(res.repository.fullName, res.webhookSecret);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not link repository');
@@ -57,10 +62,33 @@ function AddRepoModal({ onClose, onAdded }: { onClose: () => void; onAdded: (ful
   }
 
   return (
-    <Modal open onClose={onClose} title="Link a repository" footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={save} loading={saving}>Link repository</Button></>}>
+    <Modal open onClose={onClose} title="Link a repository" footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={save} loading={saving} disabled={!fullName.trim() || (connected && Boolean(available.loading || available.error))}>Link repository</Button></>}>
       <div className="space-y-4">
         {error && <ErrorBanner message={error} />}
-        <Field label="Repository" hint="owner/name"><Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="acme/payments-api" autoComplete="off" spellCheck={false} /></Field>
+        {connected ? (
+          <Field label="Repository" hint="Choose a repository your connected GitHub account can access.">
+            {available.error && <ErrorBanner message={available.error} />}
+            {available.error && <Button variant="secondary" onClick={available.reload}>Retry</Button>}
+            <Select value={fullName} onChange={e => setFullName(e.target.value)} disabled={available.loading || Boolean(available.error)}>
+              <option value="">{available.loading ? 'Loading repositories…' : available.data?.repositories.length ? 'Select a repository' : 'No repositories available'}</option>
+              {available.data?.repositories.map(repo => {
+                const linked = alreadyLinked.has(repo.fullName.toLowerCase());
+                return <option key={repo.id} value={repo.fullName} disabled={linked}>{repo.fullName}{repo.private ? ' · Private' : ''}{linked ? ' · Linked' : ''}</option>;
+              })}
+            </Select>
+            {(page > 1 || available.data?.hasNextPage) && (
+              <div className="mt-2 flex items-center gap-2">
+                <Button size="sm" variant="secondary" disabled={available.loading || page === 1} onClick={() => { setFullName(''); setPage(page - 1); }}>Previous</Button>
+                <span className="text-xs">Page {page}</span>
+                <Button size="sm" variant="secondary" disabled={available.loading || !available.data?.hasNextPage} onClick={() => { setFullName(''); setPage(page + 1); }}>Next</Button>
+              </div>
+            )}
+          </Field>
+        ) : (
+          <Field label="Public repository" hint="Enter owner/name or the GitHub URL. Connect GitHub to select private repositories.">
+            <Input value={fullName} onChange={e => setFullName(e.target.value)} placeholder="acme/payments-api" autoComplete="off" spellCheck={false} />
+          </Field>
+        )}
         <Field label="Project" hint="Commits and PRs mentioning tickets (e.g. PAY-12) link to them.">
           <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
             <option value="">No project</option>
@@ -296,7 +324,7 @@ export function GitHubTab({ admin }: { admin: boolean }) {
         )}
       </SectionCard>
 
-      {adding && <AddRepoModal onClose={() => setAdding(false)} onAdded={(fullName, secret) => { setAdded({ fullName, secret }); reload(); }} />}
+      {adding && <AddRepoModal connected={Boolean(data.connection)} linked={data.repositories} onClose={() => setAdding(false)} onAdded={(fullName, secret) => { setAdded({ fullName, secret }); reload(); }} />}
       <Modal open={added !== null} onClose={() => setAdded(null)} title={`Add the webhook to ${added?.fullName ?? ''}`} wide footer={<Button onClick={() => setAdded(null)}>Done</Button>}>
         {added && (
           <div className="space-y-4 text-sm text-[#3d4a42]">
