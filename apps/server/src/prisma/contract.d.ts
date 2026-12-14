@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'d93343b8159508d56e72a07945f80e6a69d8c95e288f2e5e7a33b79abdaa9f50'>;
+  StorageHashBase<'e0f0a489ae7a5f81e8ab918af37169ab7ac4894442059bbc54947f27d6c638fa'>;
 export type ExecutionHash =
   ExecutionHashBase<'530cf8550d6d4c3c9377db1705159297065aeb5ab9739e17ef5fd53b25dcdcac'>;
 export type ProfileHash =
@@ -488,6 +488,7 @@ export type FieldOutputTypes = {
       readonly url: CodecTypes['pg/text@1']['output'];
     };
     readonly MonitorCheck: {
+      readonly actuator: CodecTypes['pg/jsonb@1']['output'] | null;
       readonly attempt: CodecTypes['pg/int4@1']['output'];
       readonly checkedAt: CodecTypes['pg/timestamptz-string@1']['output'];
       readonly companyId: CodecTypes['pg/int4@1']['output'];
@@ -1170,6 +1171,7 @@ export type FieldInputTypes = {
       readonly url: CodecTypes['pg/text@1']['input'];
     };
     readonly MonitorCheck: {
+      readonly actuator: CodecTypes['pg/jsonb@1']['input'] | null;
       readonly attempt: CodecTypes['pg/int4@1']['input'];
       readonly checkedAt: CodecTypes['pg/timestamptz-string@1']['input'];
       readonly companyId: CodecTypes['pg/int4@1']['input'];
@@ -1852,6 +1854,7 @@ export type StorageColumnTypes = {
       readonly url: CodecTypes['pg/text@1']['output'];
     };
     readonly MonitorCheck: {
+      readonly actuator: CodecTypes['pg/jsonb@1']['output'] | null;
       readonly attempt: CodecTypes['pg/int4@1']['output'];
       readonly checkedAt: CodecTypes['pg/timestamptz-string@1']['output'];
       readonly companyId: CodecTypes['pg/int4@1']['output'];
@@ -2534,6 +2537,7 @@ export type StorageColumnInputTypes = {
       readonly url: CodecTypes['pg/text@1']['input'];
     };
     readonly MonitorCheck: {
+      readonly actuator: CodecTypes['pg/jsonb@1']['input'] | null;
       readonly attempt: CodecTypes['pg/int4@1']['input'];
       readonly checkedAt: CodecTypes['pg/timestamptz-string@1']['input'];
       readonly companyId: CodecTypes['pg/int4@1']['input'];
@@ -3327,6 +3331,7 @@ export namespace Models {
     readonly [RelationKeys]?: 'checks' | 'company' | 'service';
   };
   export type public_MonitorCheck = {
+    actuator: CodecTypes['pg/jsonb@1']['output'] | null;
     attempt: CodecTypes['pg/int4@1']['output'];
     checkedAt: CodecTypes['pg/timestamptz-string@1']['output'];
     companyId: CodecTypes['pg/int4@1']['output'];
@@ -6237,6 +6242,12 @@ type ContractBase = Omit<
             };
             readonly MonitorCheck: {
               columns: {
+                readonly actuator: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly attempt: {
                   readonly dataType: 'pg/int4';
                   readonly codecId: 'pg/int4@1';
@@ -12563,6 +12574,10 @@ type ContractBase = Omit<
           };
           readonly MonitorCheck: {
             readonly fields: {
+              readonly actuator: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
               readonly attempt: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
@@ -12649,6 +12664,7 @@ type ContractBase = Omit<
               readonly table: 'MonitorCheck';
               readonly namespaceId: 'public';
               readonly fields: {
+                readonly actuator: { readonly column: 'actuator' };
                 readonly attempt: { readonly column: 'attempt' };
                 readonly checkedAt: { readonly column: 'checkedAt' };
                 readonly companyId: { readonly column: 'companyId' };

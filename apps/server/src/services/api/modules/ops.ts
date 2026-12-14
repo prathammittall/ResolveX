@@ -1,3 +1,4 @@
+import { actuatorRoot, actuatorSettings } from '../../monitoring/actuator.js';
 import { serviceTelemetry } from '../../monitoring/assessment.js';
 import { z } from 'zod';
 import { and } from '@prisma/orm-postgres/orm-client';
@@ -12,6 +13,7 @@ import { activeMaintenanceFor } from '../../incident-engine/maintenance.js';
 
 const severity = z.enum(['sev1', 'sev2', 'sev3', 'sev4']);
 const assertion = z.discriminatedUnion('type', [
+  actuatorSettings,
   z.object({ type: z.literal('body_contains'), value: z.string().min(1).max(500) }),
   z.object({ type: z.literal('body_not_contains'), value: z.string().min(1).max(500) }),
   z.object({ type: z.literal('header_equals'), name: z.string().min(1).max(100), value: z.string().max(500) }),
@@ -45,6 +47,20 @@ function shapeMonitor(m: Record<string, unknown> & { headersEncrypted: string | 
   const { headersEncrypted: _secret, lockedUntil: _lock, ...rest } = m;
   // Header values (which may contain credentials) are write-only; only names come back.
   return { ...rest, headerNames: Array.isArray(m.headerNames) ? m.headerNames : [] };
+}
+
+function validateActuator(url: string, method: string, assertions: unknown) {
+  const policies = z.array(assertion).safeParse(assertions ?? []);
+  if (!policies.success) return;
+  const actuator = policies.data.filter(policy => policy.type === 'actuator_health');
+  if (actuator.length === 0) return;
+  if (actuator.length > 1 || method !== 'GET' || !actuatorRoot(url)) {
+    throw badRequest('Use one Actuator assertion with GET and an Actuator /health or health group URL.');
+  }
+  const policy = actuator[0]!;
+  if (!policy.collectRuntime && [policy.maxPoolPending, policy.maxCpuPercent, policy.minDiskFreeMiB].some(limit => limit !== undefined)) {
+    throw badRequest('Enable runtime metrics to use a runtime threshold.');
+  }
 }
 
 function safeUrlOrThrow(url: string) {
@@ -103,6 +119,7 @@ export async function opsRoutes(ctx: RouteContext): Promise<Response | null> {
       const body = await parseBody(ctx, monitorCreate);
       await serviceOf(companyId, body.serviceId);
       safeUrlOrThrow(body.url);
+      validateActuator(body.url, body.method, body.assertions);
       const headers = body.headers ?? {};
       const row = await db.orm.public.Monitor.create({
         companyId,
@@ -134,6 +151,7 @@ export async function opsRoutes(ctx: RouteContext): Promise<Response | null> {
     if (seg[1] === 'test' && method === 'POST') {
       const body = await parseBody(ctx, monitorCreate.partial({ serviceId: true, name: true }));
       safeUrlOrThrow(body.url);
+      validateActuator(body.url, body.method, body.assertions);
       const headers = body.headers ?? {};
       const result = await performCheck({
         ...body,
@@ -149,12 +167,17 @@ export async function opsRoutes(ctx: RouteContext): Promise<Response | null> {
 
     if (seg.length === 2 && method === 'GET') {
       const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
-      const checks = await db.orm.public.MonitorCheck.where((c) => and(c.monitorId.eq(id), c.checkedAt.gte(since))).orderBy((c) => c.checkedAt.asc()).all();
-      return ok({ monitor: shapeMonitor(monitor), stats24h: summarizeChecks(checks), series: bucketize(checks, 15 * 60_000) });
+      const checks = await db.orm.public.MonitorCheck.select('checkedAt', 'status', 'latencyMs').where((c) => and(c.monitorId.eq(id), c.checkedAt.gte(since))).orderBy((c) => c.checkedAt.asc()).all();
+      const hasActuator = Array.isArray(monitor.assertions) && monitor.assertions.some(a => a && typeof a === 'object' && 'type' in a && a.type === 'actuator_health');
+      const latestCheck = hasActuator
+        ? await db.orm.public.MonitorCheck.select('actuator', 'checkedAt').where({ monitorId: id }).orderBy(c => c.checkedAt.desc()).first()
+        : null;
+      return ok({ monitor: shapeMonitor(monitor), latestCheck, stats24h: summarizeChecks(checks), series: bucketize(checks, 15 * 60_000) });
     }
     if (seg.length === 2 && method === 'PATCH') {
       const body = await parseBody(ctx, monitorUpdate);
       if (body.url) safeUrlOrThrow(body.url);
+      validateActuator(body.url ?? monitor.url, body.method ?? monitor.method, body.assertions ?? monitor.assertions);
       const update: Record<string, unknown> = { ...body };
       if (body.headers !== undefined) {
         delete update.headers;
@@ -177,7 +200,7 @@ export async function opsRoutes(ctx: RouteContext): Promise<Response | null> {
     if (seg[2] === 'checks' && method === 'GET') {
       const { limit, offset } = pageParams(searchParams, 100, 500);
       const status = searchParams.get('status');
-      let q = db.orm.public.MonitorCheck.where({ monitorId: id });
+      let q = db.orm.public.MonitorCheck.select('id', 'companyId', 'monitorId', 'serviceId', 'status', 'statusCode', 'latencyMs', 'error', 'attempt', 'checkedAt').where({ monitorId: id });
       if (status) q = q.where({ status: status as never });
       const checks = await q.orderBy((c) => c.checkedAt.desc()).offset(offset).limit(limit).all();
       return ok({ checks });

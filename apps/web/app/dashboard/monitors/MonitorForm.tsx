@@ -4,6 +4,7 @@
  * Monitor types and the create/edit monitor modal (with a dry-run "Test" button), shared by the monitors
  * list, the monitor detail page and the service overview. Mirrors apps/server/src/services/api/modules/ops.ts.
  */
+import { ActuatorSnapshot, type ActuatorEvidence } from './ActuatorSnapshot';
 import React, { useEffect, useState } from 'react';
 import { FlaskConical, Plus, Trash2 } from 'lucide-react';
 import { api } from '../../../lib/api';
@@ -16,6 +17,7 @@ export type HttpMethod = (typeof METHODS)[number];
 export const SEVERITIES: IncidentSeverity[] = ['sev1', 'sev2', 'sev3', 'sev4'];
 
 export type Assertion =
+  | { type: 'actuator_health'; collectRuntime: boolean; maxPoolPending?: number; maxCpuPercent?: number; minDiskFreeMiB?: number }
   | { type: 'body_contains'; value: string }
   | { type: 'body_not_contains'; value: string }
   | { type: 'header_equals'; name: string; value: string }
@@ -23,6 +25,7 @@ export type Assertion =
   | { type: 'latency_below'; ms: number };
 export type AssertionType = Assertion['type'];
 export const ASSERTION_LABEL: Record<AssertionType, string> = {
+  actuator_health: 'Spring Boot Actuator',
   body_contains: 'Body contains',
   body_not_contains: 'Body does not contain',
   header_equals: 'Header equals',
@@ -67,11 +70,11 @@ export type SeriesPoint = { t: string; uptime: number | null; avgLatencyMs: numb
 export type MonitorCheck = { id: number; monitorId: number; serviceId: number; status: ServiceHealthStatus; statusCode: number | null; latencyMs: number | null; error: string | null; attempt: number; checkedAt: string };
 export type ServiceOption = { id: number; name: string; environment?: string };
 
-type TestResult = { status: ServiceHealthStatus; statusCode: number | null; latencyMs: number | null; error: string | null; attempt?: number };
+type TestResult = { status: ServiceHealthStatus; statusCode: number | null; latencyMs: number | null; error: string | null; attempt?: number; actuator?: ActuatorEvidence };
 
 const MONITOR_PRESETS = [
-  { label: 'Spring Boot Actuator · readiness', path: '/actuator/health/readiness', healthy: 'UP', hint: 'Enable Actuator readiness probes and include the dependencies required to serve traffic.' },
-  { label: 'Spring Boot Actuator · overall health', path: '/actuator/health', healthy: 'UP', hint: 'Use the Actuator health endpoint exposed by your service.' },
+  { label: 'Spring Boot Actuator · readiness', path: '/actuator/health/readiness', healthy: 'UP', actuator: true, hint: 'Enable Actuator readiness probes and include the dependencies required to serve traffic.' },
+  { label: 'Spring Boot Actuator · overall health', path: '/actuator/health', healthy: 'UP', actuator: true, hint: 'Use the Actuator health endpoint exposed by your service.' },
   { label: 'NestJS Terminus · health', path: '/health', healthy: 'ok', hint: 'Point this at the health controller configured in your NestJS service.' },
   { label: 'ASP.NET Core · readiness', path: '/health/ready', healthy: null, hint: 'Use the path mapped by your app with MapHealthChecks.' },
   { label: 'FastAPI, Express, Django or Go · custom readiness', path: '/readyz', healthy: null, hint: 'Use your application’s readiness route. Add a JSON assertion if it returns a health field.' },
@@ -159,6 +162,8 @@ function buildPayload(f: FormState): { payload?: Record<string, unknown>; errors
   }
   if (f.assertions.length > 10) e.assertions = 'At most 10 assertions';
   for (const a of f.assertions) {
+    if (a.type === 'actuator_health' && (f.method !== 'GET' || f.assertions.filter(rule => rule.type === 'actuator_health').length > 1)) e.assertions = 'Use one Actuator assertion with GET';
+    if (a.type === 'actuator_health' && a.maxPoolPending !== undefined && (!Number.isInteger(a.maxPoolPending) || a.maxPoolPending < 0 || a.maxPoolPending > 10000)) e.assertions = 'Waiting thread limit must be a whole number from 0 to 10,000';
     if ((a.type === 'body_contains' || a.type === 'body_not_contains') && !a.value.trim()) e.assertions = 'Body assertions need text';
     if (a.type === 'header_equals' && !a.name.trim()) e.assertions = 'Header assertions need a header name';
     if (a.type === 'json_path_equals' && !a.path.trim()) e.assertions = 'JSON path assertions need a path';
@@ -243,7 +248,8 @@ export function MonitorFormModal({ open, monitor, services, defaultServiceId, on
       name: s.name || preset.label,
       method: 'GET',
       expectedStatusCodes: '200',
-      assertions: preset.healthy === null ? [] : [{ type: 'json_path_equals', path: 'status', value: preset.healthy }],
+      assertions: 'actuator' in preset ? [{ type: 'actuator_health', collectRuntime: true }]
+        : preset.healthy === null ? [] : [{ type: 'json_path_equals', path: 'status', value: preset.healthy }],
     }));
     setPresetError('');
     setErrors({});
@@ -321,6 +327,7 @@ export function MonitorFormModal({ open, monitor, services, defaultServiceId, on
                 {test.result.error && <span className="w-full break-words text-[#991b1b]">{test.result.error}</span>}
               </div>
             ) : null}
+            {test.result?.actuator && <div className="mt-3"><ActuatorSnapshot evidence={test.result.actuator} /></div>}
             {monitor && !f.headersDirty && monitor.headerNames.length > 0 && (
               <p className="mt-1 text-xs text-[#5f6b64]">Saved header values are not sent in tests. Replace headers to test with them.</p>
             )}
@@ -440,6 +447,31 @@ export function MonitorFormModal({ open, monitor, services, defaultServiceId, on
                 <Select aria-label={`Assertion ${i + 1} type`} className="sm:w-52" value={a.type} onChange={(e) => setAssertion(i, blankAssertion(e.target.value as AssertionType))}>
                   {(Object.keys(ASSERTION_LABEL) as AssertionType[]).map((t) => <option key={t} value={t}>{ASSERTION_LABEL[t]}</option>)}
                 </Select>
+                {a.type === 'actuator_health' && (
+                  <div className="min-w-0 flex-1 space-y-2 text-xs">
+                    <p>Checks the selected health group and its components. Other health groups appear as context.</p>
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={a.collectRuntime}
+                        onChange={e => setAssertion(i, { type: a.type, collectRuntime: e.target.checked })} />
+                      Collect build info and runtime metrics
+                    </label>
+                    {a.collectRuntime && (
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        {([
+                          { key: 'maxPoolPending', label: 'Max DB waiting threads', max: 10_000, step: 1 },
+                          { key: 'maxCpuPercent', label: 'Max CPU (%)', max: 100, step: 0.1 },
+                          { key: 'minDiskFreeMiB', label: 'Min free disk (MiB)', max: 10_000_000, step: 1 },
+                        ] as const).map(limit => (
+                          <Field key={limit.key} label={limit.label} hint="Optional">
+                            <Input type="number" min={0} max={limit.max} step={limit.step} value={a[limit.key] ?? ''}
+                              onChange={e => setAssertion(i, { ...a, [limit.key]: e.target.value === '' ? undefined : Number(e.target.value) })} />
+                          </Field>
+                        ))}
+                        <p className="sm:col-span-3">Breaching a limit or losing a required metric counts as a failed check.</p>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {(a.type === 'body_contains' || a.type === 'body_not_contains') && (
                   <Input aria-label="Text" placeholder="text" value={a.value} onChange={(e) => setAssertion(i, { ...a, value: e.target.value })} maxLength={500} />
                 )}
@@ -507,6 +539,8 @@ export function MonitorFormModal({ open, monitor, services, defaultServiceId, on
 
 function blankAssertion(type: AssertionType): Assertion {
   switch (type) {
+    case 'actuator_health':
+      return { type, collectRuntime: true };
     case 'header_equals':
       return { type, name: '', value: '' };
     case 'json_path_equals':
@@ -520,6 +554,8 @@ function blankAssertion(type: AssertionType): Assertion {
 
 export function describeAssertion(a: Assertion): string {
   switch (a.type) {
+    case 'actuator_health':
+      return 'Actuator endpoint and components report healthy';
     case 'body_contains':
       return `Body contains "${a.value}"`;
     case 'body_not_contains':

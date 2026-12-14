@@ -208,3 +208,30 @@ docker compose -f docker-compose.yml -f docker-compose.observability.yml run --r
 docker compose -f docker-compose.yml -f docker-compose.observability.yml run --rm \
   otel-collector validate --config=/etc/otelcol-contrib/config.yaml
 ```
+
+## Spring Boot Actuator monitoring
+
+Use a Spring Boot preset under **Monitors → New monitor**. For an existing Spring Boot monitor, edit it and replace the generic status assertion with **Spring Boot Actuator**. Use an HTTP GET URL ending in `/health` or `/health/<group>`. A custom management base path and port can be used. The same monitor credentials authorize the related read-only requests on that origin.
+
+| Endpoint | How ResolveX uses it |
+|---|---|
+| Selected `/health` or health group | Reads aggregate status and nested component states. A failing selected group or a component explicitly reporting `DOWN` or `OUT_OF_SERVICE` fails the check. A 503 response can still provide dependency evidence. |
+| Sibling `/health`, `/health/liveness`, `/health/readiness` | Shows context so responders can distinguish process health from traffic readiness. |
+| `/info` | Reads build artifact, version, and commit ID when published. |
+| `/metrics/{name}` | Shows selected JVM heap, GC, threads, process CPU and uptime, disk and HikariCP connection pool samples. Optional limits for CPU, free disk and DB waiting threads can fail a check. |
+
+Apply the ResolveX database migration with `npm run db:migrate --workspace=server` before deploying the updated API and worker. The provided Docker Compose migration service applies it during startup.
+
+On the Spring Boot side, a starting configuration is:
+
+```properties
+management.endpoints.web.exposure.include=health,info,metrics
+management.endpoint.health.probes.enabled=true
+management.endpoint.health.show-components=when-authorized
+```
+
+Grant the monitor identity read access using your Spring Security configuration. Configure the selected health group to include the dependencies you want it to check. If your management endpoint runs on a custom port, add that port to ResolveX’s `OUTBOUND_ALLOWED_PORTS`. ResolveX shows unavailable data for optional endpoints that the application does not expose. A runtime metric becomes required when a limit is configured for it. Recovery then requires a passing health check and in-range readings for all configured limits.
+
+The monitor detail page shows the latest snapshot. Incident messages cite failing components or breached runtime limits and include build identifiers when available. Existing retries, failure and recovery thresholds, maintenance windows, and the service-wide recovery rules govern incident state. OpenTelemetry continues to supply production request rates, errors, latency and optional traces.
+
+The worker reads a fixed set of endpoints and stores selected fields. Management endpoints such as `env`, `configprops`, `heapdump` and write operations are outside this integration.

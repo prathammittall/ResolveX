@@ -90,3 +90,75 @@ it('waits for all monitors and records exactly one mitigation during concurrent 
   await openOrAttachIncident({ companyId, serviceId, title: 'Failed again', severity: 'sev2', source: 'monitor' });
   expect((await db.orm.public.Incident.where({ id: incident.id }).first())?.status).toBe('open');
 });
+
+it('records Actuator component and runtime evidence, opens an incident and verifies recovery', async () => {
+  const service = await db.orm.public.Service.create({
+    companyId, name: 'Spring checkout', serviceType: 'api', environment: 'production', criticality: 'high',
+  });
+  const headers = { Authorization: `Bearer ${accounts[0]!.tokens.accessToken}`, 'Content-Type': 'application/json' };
+  let databaseDown = true;
+  let pending = 12;
+  const fixture = createServer((req, res) => {
+    const pathname = new URL(req.url!, 'http://localhost').pathname;
+    const send = (status: number, body: object) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+    if (req.headers.authorization !== 'Bearer fixture-token') return send(401, { error: 'Missing monitoring token' });
+    if (pathname === '/manage/health/readiness') return send(databaseDown ? 503 : 200, {
+      status: databaseDown ? 'DOWN' : 'UP',
+      components: { db: { status: databaseDown ? 'DOWN' : 'UP', details: { password: 'never persist this' } } },
+    });
+    if (pathname === '/manage/health' || pathname === '/manage/health/liveness') return send(200, { status: 'UP' });
+    if (pathname === '/manage/info') return send(200, { build: { artifact: 'checkout', version: '1.2.3', token: 'never persist this' } });
+    if (pathname === '/manage/metrics/hikaricp.connections.pending') return send(200, { measurements: [{ statistic: 'VALUE', value: pending }] });
+    return send(404, {});
+  });
+  const api = createServer(createApp({ allowedOrigins: [] }));
+  try {
+    vi.stubEnv('ALLOW_PRIVATE_NETWORK_TARGETS', 'true');
+    const fixtureUrl = new URL(await listen(fixture));
+    vi.stubEnv('OUTBOUND_ALLOWED_PORTS', fixtureUrl.port);
+    const base = `${await listen(api)}/api/monitors`;
+    const payload = {
+      serviceId: service.id, name: 'Actuator', url: `${fixtureUrl.origin}/manage/health/readiness`,
+      headers: { Authorization: 'Bearer fixture-token' }, retries: 0, failureThreshold: 1,
+      recoveryThreshold: 2, autoCreateTask: false,
+      assertions: [{ type: 'actuator_health', collectRuntime: true, maxPoolPending: 3 }],
+    };
+    const post = (path: string, body?: object) => fetch(base + path, { method: 'POST', headers, body: JSON.stringify(body ?? {}) });
+    const test = await post('/test', payload);
+    expect(test.status).toBe(200);
+    const sample = await test.json();
+    expect(sample).toMatchObject({ result: {
+      status: 'down', statusCode: 503, error: expect.stringContaining('db (DOWN)'),
+      actuator: { primary: { status: 'DOWN', components: [{ path: 'db', status: 'DOWN' }] }, build: { artifact: 'checkout', version: '1.2.3' } },
+    } });
+    expect(JSON.stringify(sample)).not.toContain('never persist this');
+    expect(await db.orm.public.Incident.where({ serviceId: service.id }).first()).toBeNull();
+
+    const created = await post('', payload);
+    expect(created.status).toBe(201);
+    const { monitor } = await created.json();
+    const run = async () => {
+      const res = await post(`/${monitor.id}/run`);
+      expect(res.status).toBe(200);
+      return (await res.json()).monitor;
+    };
+    expect((await run()).status).toBe('down');
+    const incident = await db.orm.public.Incident.where({ serviceId: service.id }).first();
+    expect(incident).toMatchObject({ status: 'open', description: expect.stringContaining('db (DOWN)') });
+
+    databaseDown = false;
+    expect((await run()).lastError).toContain('DB waiting threads above 3 threads');
+    const evidence = await (await fetch(`${base}/${monitor.id}`, { headers })).json();
+    expect(evidence.latestCheck.actuator.metrics).toContainEqual(expect.objectContaining({ name: 'hikaricp.connections.pending', value: 12 }));
+    expect((await db.orm.public.Incident.where({ id: incident!.id }).first())?.status).toBe('open');
+
+    pending = 0;
+    expect((await run()).status).toBe('down');
+    expect((await run()).status).toBe('healthy');
+    expect((await db.orm.public.Incident.where({ id: incident!.id }).first())?.status).toBe('mitigated');
+  } finally {
+    vi.unstubAllEnvs();
+    fixture.close();
+    api.close();
+  }
+});

@@ -12,6 +12,8 @@ import { ErrorBanner, HealthBadge, MetricCard, SectionCard, SeverityBadge, forma
 import { Button, LineChart, PageHeader, Select, Skeleton, SkeletonRows, pct, useApi, useConfirm, useToast } from '../../_components/kit';
 import { MonitorFormModal, describeAssertion, formatInterval, type CheckStats, type Monitor, type MonitorCheck, type SeriesPoint } from '../MonitorForm';
 
+import { ActuatorSnapshot, type ActuatorEvidence } from '../ActuatorSnapshot';
+
 const CHECK_PAGE = 50;
 
 function shortTime(iso: string) {
@@ -26,7 +28,7 @@ export default function MonitorDetailPage() {
   const canManage = can(user?.role, 'monitors:manage');
   const toast = useToast();
   const confirm = useConfirm();
-  const detail = useApi<{ monitor: Monitor; stats24h: CheckStats; series: SeriesPoint[] }>(id ? `/api/monitors/${id}` : null);
+  const detail = useApi<{ monitor: Monitor; stats24h: CheckStats; series: SeriesPoint[]; latestCheck?: { actuator: ActuatorEvidence | null; checkedAt: string } | null }>(id ? `/api/monitors/${id}` : null);
   const services = useApi<{ services: ServiceItem[] }>('/api/services');
   const [formOpen, setFormOpen] = useState(false);
   const [running, setRunning] = useState(false);
@@ -189,6 +191,14 @@ export default function MonitorDetailPage() {
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span className="break-words"><b>Last error:</b> {m.lastError}</span>
         </div>
+      )}
+
+      {m.assertions?.some(rule => rule.type === 'actuator_health') && (
+        <SectionCard title="Spring Boot Actuator" subtitle={detail.data?.latestCheck ? 'Checked ' + formatDateTime(detail.data.latestCheck.checkedAt) : undefined}>
+          {detail.data?.latestCheck?.actuator
+            ? <ActuatorSnapshot evidence={detail.data.latestCheck.actuator} />
+            : <p className="text-sm text-[#5f6b64]">No Actuator data from the latest check. Run the monitor after exposing your health endpoint.</p>}
+        </SectionCard>
       )}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

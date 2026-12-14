@@ -1,3 +1,4 @@
+import { collectActuator, type ActuatorEvidence, type ActuatorSettings } from './actuator.js';
 import { and, or } from '@prisma/orm-postgres/orm-client';
 import { db } from '../../prisma/db.js';
 import { decryptSecret } from '../../lib/crypto.js';
@@ -8,6 +9,7 @@ import { openOrAttachIncident, refreshServiceHealth } from '../incident-engine/l
 import type { IncidentSeverityValue } from '../incident-engine/types.js';
 
 export type Assertion =
+  | ActuatorSettings
   | { type: 'body_contains'; value: string }
   | { type: 'body_not_contains'; value: string }
   | { type: 'header_equals'; name: string; value: string }
@@ -25,6 +27,7 @@ export type CheckOutcome = {
   latencyMs: number | null;
   error: string | null;
   attempt: number;
+  actuator?: ActuatorEvidence;
 };
 
 function readJsonPath(value: unknown, path: string): unknown {
@@ -88,28 +91,32 @@ function headersOf(monitor: { headersEncrypted: string | null }): Record<string,
 export async function performCheck(monitor: NonNullable<MonitorRow>): Promise<CheckOutcome> {
   const expected = Array.isArray(monitor.expectedStatusCodes) ? (monitor.expectedStatusCodes as number[]) : [200];
   const assertions = Array.isArray(monitor.assertions) ? (monitor.assertions as Assertion[]) : [];
+  const actuator = assertions.find(a => a.type === 'actuator_health');
+  const headers = headersOf(monitor);
   const attempts = Math.min(Math.max(monitor.retries, 0), 5) + 1;
   let last: CheckOutcome = { status: 'down', statusCode: null, latencyMs: null, error: 'Not attempted', attempt: 0 };
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      const res = await safeRequest({
+      const observation = actuator ? await collectActuator(monitor.url, actuator, headers, monitor.timeoutMs) : null;
+      const res = observation?.response ?? await safeRequest({
         url: monitor.url,
         method: monitor.method,
-        headers: headersOf(monitor),
+        headers,
         body: monitor.body ?? undefined,
         timeoutMs: monitor.timeoutMs,
         maxBodyBytes: 512 * 1024,
       });
       const statusOk = expected.length === 0 ? res.status >= 200 && res.status < 400 : expected.includes(res.status);
-      const assertionError = statusOk ? evaluateAssertions(assertions, res) : null;
+      const assertionError = observation?.error ?? (statusOk ? evaluateAssertions(assertions, res) : null);
+      const details = observation ? { actuator: observation.evidence } : {};
       if (!statusOk) {
-        last = { status: 'down', statusCode: res.status, latencyMs: res.latencyMs, error: `Unexpected status ${res.status} (expected ${expected.join(', ') || '2xx/3xx'})`, attempt };
+        last = { status: 'down', statusCode: res.status, latencyMs: res.latencyMs, ...details, error: assertionError ?? `Unexpected status ${res.status} (expected ${expected.join(', ') || '2xx/3xx'})`, attempt };
       } else if (assertionError) {
-        last = { status: 'down', statusCode: res.status, latencyMs: res.latencyMs, error: assertionError, attempt };
+        last = { status: 'down', statusCode: res.status, latencyMs: res.latencyMs, ...details, error: assertionError, attempt };
       } else if (monitor.degradedLatencyMs && res.latencyMs > monitor.degradedLatencyMs) {
-        return { status: 'degraded', statusCode: res.status, latencyMs: res.latencyMs, error: `Slow response: ${res.latencyMs}ms > ${monitor.degradedLatencyMs}ms`, attempt };
+        return { status: 'degraded', statusCode: res.status, latencyMs: res.latencyMs, ...details, error: `Slow response: ${res.latencyMs}ms > ${monitor.degradedLatencyMs}ms`, attempt };
       } else {
-        return { status: 'healthy', statusCode: res.status, latencyMs: res.latencyMs, error: null, attempt };
+        return { status: 'healthy', statusCode: res.status, latencyMs: res.latencyMs, ...details, error: null, attempt };
       }
     } catch (error) {
       const message = error instanceof UnsafeTargetError ? `Blocked: ${error.message}` : error instanceof Error ? error.message : 'Request failed';
@@ -139,6 +146,7 @@ export async function runMonitor(monitorId: number): Promise<void> {
     latencyMs: outcome.latencyMs,
     error: outcome.error,
     attempt: outcome.attempt,
+    ...(outcome.actuator ? { actuator: outcome.actuator } : {}),
     checkedAt: nowIso,
   });
 
@@ -175,15 +183,22 @@ export async function runMonitor(monitorId: number): Promise<void> {
   if (!service) return;
 
   // Verified outage: crossed the threshold (or still failing with no open incident, e.g. one was resolved early).
-  if (status === 'down' && !maintenance) {
+  if (failing && status === 'down' && !maintenance) {
     const open = await db.orm.public.Incident.where((i) => and(i.serviceId.eq(service.id), i.status.neq('resolved'))).first();
-    if (failures === monitor.failureThreshold || !open) {
+    const changedActuatorEvidence = outcome.actuator && failures > monitor.failureThreshold && outcome.error !== monitor.lastError;
+    if (failures === monitor.failureThreshold || !open || changedActuatorEvidence) {
+      const build = outcome.actuator?.build;
+      const identity = [build?.artifact, build?.version, build?.commit].filter(Boolean);
+      const measurements = outcome.error?.startsWith('Actuator runtime:')
+        ? outcome.actuator?.metrics.filter(m => ['process.cpu.usage', 'disk.free', 'hikaricp.connections.pending'].includes(m.name)).map(m => m.name + '=' + (m.value ?? 'unavailable'))
+        : undefined;
+      const context = [identity.length ? 'Build: ' + identity.join(' ') + '.' : '', measurements?.length ? 'Metric samples: ' + measurements.join(', ') + '.' : ''].filter(Boolean).join(' ');
       await openOrAttachIncident({
         companyId: monitor.companyId,
         serviceId: service.id,
         severity: monitor.severity as IncidentSeverityValue,
         title: `${service.name} is down — ${monitor.name}`,
-        description: `${monitor.method} ${monitor.url} failed ${failures} consecutive checks: ${outcome.error ?? 'unknown error'}`,
+        description: `${monitor.method} ${monitor.url} failed ${failures} consecutive checks: ${outcome.error ?? 'unknown error'}${context ? ' ' + context : ''}`,
         source: 'monitor',
         occurredAt: nowIso,
         autoCreateTask: monitor.autoCreateTask,

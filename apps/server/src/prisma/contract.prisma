@@ -868,6 +868,7 @@ model MonitorCheck {
   statusCode  Int?
   latencyMs   Int?
   error       String?
+  actuator    Jsonb?
   attempt     Int                 @default(1)
   checkedAt   TimestamptzString   @default(now())
 
