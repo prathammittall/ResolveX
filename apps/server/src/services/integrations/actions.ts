@@ -151,14 +151,14 @@ export function githubActions(fullName: string, token: string) {
   return {
     workflows,
     install,
-    async vulnerabilities(after?: string, includeClosed = false) {
+    async vulnerabilities(after?: string, mode: 'live' | 'open' | 'closed' = 'live') {
       let next: string | null = null;
       const alerts = await request<Array<{
         state: string; updated_at: string;
         number: number; html_url: string; dependency: { package: { name: string }; manifest_path: string };
         security_advisory: { cve_id: string | null; ghsa_id: string; severity: string; summary: string };
         security_vulnerability?: { first_patched_version?: { identifier: string } | null };
-      }>>('/dependabot/alerts?' + (includeClosed ? '' : 'state=open&') + 'per_page=25' + (after ? '&after=' + encodeURIComponent(after) : ''), 'GET', undefined, response => {
+      }>>('/dependabot/alerts?state=' + (mode === 'closed' ? 'fixed,dismissed,auto_dismissed' : 'open') + '&per_page=' + (mode === 'live' ? '25' : '100') + (after ? '&after=' + encodeURIComponent(after) : ''), 'GET', undefined, response => {
         const link = response.headers.get('link');
         const match = link?.split(',').find(part => /rel="next"/.test(part))?.match(/<([^>]+)>/);
         if (match?.[1]) { try { next = new URL(match[1]).searchParams.get('after'); } catch { next = null; } }

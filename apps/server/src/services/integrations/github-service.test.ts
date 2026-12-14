@@ -180,12 +180,19 @@ it('syncs Dependabot pages once across concurrent requests, then records recover
     },
   });
   let status = 'open';
+  let finishClosed!: (response: Response) => void;
+  const closedFirstSync = new Promise<Response>((resolve) => {
+    finishClosed = resolve;
+  });
   vi.stubGlobal('fetch', (input: string, options?: RequestInit) => {
     if (!String(input).startsWith('https://api.github.com/')) return realFetch(input, options);
     github(input);
     const url = new URL(input);
-    if (status === 'fixed' || url.searchParams.get('after') === token)
-      return Promise.resolve(Response.json([advisory(status)]));
+    if (url.searchParams.get('state')?.includes('fixed')) {
+      return status === 'fixed' ? Promise.resolve(Response.json([advisory(status)])) : closedFirstSync;
+    }
+    if (status === 'fixed') return Promise.resolve(Response.json([]));
+    if (url.searchParams.get('after') === token) return Promise.resolve(Response.json([advisory(status)]));
     url.searchParams.set('after', token);
     return Promise.resolve(Response.json([], { headers: { link: '<' + url.href + '>; rel="next"' } }));
   });
@@ -196,8 +203,12 @@ it('syncs Dependabot pages once across concurrent requests, then records recover
     const read = async () => (await realFetch(endpoint, { headers })).json();
     for (const response of await Promise.all([sync(), sync()])) expect(response.status).toBe(202);
     await expect.poll(async () => (await read()).findings[0]?.state).toBe('open');
-    expect(github).toHaveBeenCalledTimes(2);
+    await expect.poll(async () => (await read()).repositories[0].syncing).toBe(true);
+    await expect.poll(() => github.mock.calls.length).toBe(3);
+    await expect.poll(async () => (await read()).findings[0].incidentId).toBeTypeOf('number');
     const incidentId = (await read()).findings[0].incidentId;
+    finishClosed(Response.json([]));
+    await expect.poll(async () => (await read()).repositories[0].syncing).toBe(false);
     expect(incidentId).toBeTypeOf('number');
     const incidents = await (await realFetch(base + '/api/incidents', { headers })).json();
     expect(incidents.incidents).toContainEqual(
@@ -211,6 +222,17 @@ it('syncs Dependabot pages once across concurrent requests, then records recover
     await expect.poll(async () => (await read()).findings[0]).toMatchObject({ state: 'fixed', incidentId });
     expect(await db.orm.public.IncidentEvent.where({ incidentId, eventType: 'recovery' }).all()).toHaveLength(1);
     expect((await db.orm.public.Incident.where({ id: incidentId }).first())?.status).toBe('open');
+
+    // Repository findings must also finish syncing without a linked service.
+    status = 'open';
+    await db.orm.public.RepositoryLink.where({ id: link!.id }).update({
+      serviceId: null,
+      cveAttemptedAt: new Date(Date.now() - 3 * 60_000).toISOString(),
+      cveLockedUntil: new Date(Date.now() + 7 * 60_000).toISOString(),
+    });
+    expect((await sync()).status).toBe(202);
+    await expect.poll(async () => (await read()).findings[0]).toMatchObject({ state: 'open', incidentId: null });
+    await expect.poll(async () => (await read()).repositories[0].syncing).toBe(false);
   } finally {
     vi.unstubAllGlobals();
   }

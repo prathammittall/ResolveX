@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { api } from '../../../lib/api';
+import { apiFetch } from '../../../lib/api';
 import { Button, Input, Pill, Select } from './kit';
 import { ErrorBanner, formatDateTime } from './ui';
 
@@ -40,17 +40,27 @@ export function useCveFindings() {
   const reload = useCallback(() => setRequest((n) => n + 1), []);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const started = Date.now();
+    const stopAt = started + 135_000;
     let timer: number | undefined;
-    const read = async () => {
+    const fetchCves = (method: 'GET' | 'POST') =>
+      apiFetch<CveResponse>(endpoint, {
+        method,
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+      });
+    const read = async (poll: boolean) => {
       try {
-        const latest = await api.get<CveResponse>(endpoint);
-        if (cancelled) return;
+        const latest = await fetchCves('GET');
+        if (controller.signal.aborted) return;
         setData(latest);
-        setChecking(latest.repositories.some((repo) => repo.syncing));
-        if (latest.repositories.some((repo) => repo.syncing)) timer = window.setTimeout(read, 5000);
+        if (!poll) return;
+        const refreshing = latest.repositories.some((repo) => repo.syncing);
+        const waiting = refreshing && Date.now() < stopAt;
+        setChecking(waiting && Date.now() < started + 30_000);
+        if (waiting) timer = window.setTimeout(() => void read(true), 3000);
       } catch (error) {
-        if (!cancelled) {
+        if (!controller.signal.aborted && poll) {
           setChecking(false);
           setError(error instanceof Error ? error.message : 'Could not load CVEs.');
         }
@@ -59,16 +69,20 @@ export function useCveFindings() {
     const start = async () => {
       setError(null);
       setChecking(true);
+      // Saved results can render while the server accepts the refresh.
+      const initialRead = read(false);
       try {
-        await api.post(endpoint);
+        await fetchCves('POST');
       } catch (error) {
-        if (!cancelled) setError(error instanceof Error ? error.message : 'Could not start CVE refresh.');
+        if (!controller.signal.aborted)
+          setError(error instanceof Error ? error.message : 'Could not start CVE refresh.');
       }
-      if (!cancelled) await read();
+      await initialRead;
+      if (!controller.signal.aborted) await read(true);
     };
     void start();
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [request]);
@@ -132,7 +146,7 @@ export function CveFindings({
           <option value="closed">Closed</option>
           <option value="all">All statuses</option>
         </Select>
-        <Button size="sm" variant="secondary" loading={checking} onClick={reload}>
+        <Button size="sm" variant="secondary" loading={checking && !data} onClick={reload}>
           Refresh
         </Button>
       </div>
@@ -159,7 +173,8 @@ export function CveFindings({
           />
         ))}
       <p role="status" className="text-xs text-[#5f6b64]">
-        {checking ? 'Checking GitHub for updates…' : data && <>{findings.length} matching Dependabot advisories</>}
+        {data ? `${findings.length} matching Dependabot advisories` : checking && 'Checking GitHub for updates…'}
+        {data?.repositories.some((repo) => repo.syncing) && ' · GitHub sync is running in the background.'}
       </p>
       {findings.slice(current * 25, current * 25 + 25).map((f) => (
         <article key={f.repositoryId + ':' + f.number} className="space-y-1 border-t border-[#dfdbcc] pt-3 text-sm">
