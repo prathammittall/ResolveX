@@ -1,3 +1,4 @@
+import { syncDueCves } from './services/integrations/cve-sync.js';
 import 'dotenv/config';
 import http from 'node:http';
 import { processNextQueueJob } from './services/incident-engine/queue-worker.js';
@@ -62,6 +63,7 @@ export function startWorkerLoops(signal: AbortSignal): Promise<void>[] {
     loop('escalation', 1_000, () => processNextQueueJob(), signal),
     loop('monitors', 2_000, () => runDueMonitors(), signal),
     loop('emails', 5_000, () => deliverPendingEmails(), signal),
+    loop('cves', 60_000, syncDueCves, signal),
     loop('webhooks', 5_000, () => deliverPendingWebhooks(), signal),
     loop('retention', 3_600_000, async () => {
       await pruneMonitorChecks();

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { renderStatusPage } from '../api/modules/ops.js';
 import { createApp } from '../../app.js';
 import { db } from '../../prisma/db.js';
@@ -145,4 +145,73 @@ it('promotes a pending deployment once and updates the service version', async (
     });
   expect(await db.orm.public.Deployment.where({ serviceId }).all()).toMatchObject([{ status: 'succeeded' }]);
   expect(await db.orm.public.Service.where({ id: serviceId }).first()).toMatchObject({ currentVersion: 'v2' });
+});
+
+it('syncs Dependabot pages once across concurrent requests, then records recovery for a fixed advisory', async () => {
+  const service = await db.orm.public.Service.create({
+    companyId,
+    name: 'CVEs',
+    serviceType: 'api',
+    environment: 'production',
+    criticality: 'high',
+    healthStatus: 'healthy',
+  });
+  const link = await db.orm.public.RepositoryLink.where({ companyId, fullName: repository.full_name }).first();
+  await db.orm.public.RepositoryLink.where({ id: link!.id }).update({ serviceId: service.id });
+  await db.orm.public.GitHubConnection.create({
+    companyId,
+    accountLogin: 'fixture',
+    accessTokenEncrypted: encryptSecret('fixture'),
+  });
+  const realFetch = globalThis.fetch;
+  const github = vi.fn();
+  const token = Buffer.from('next cursor').toString('base64');
+  const advisory = (state: string) => ({
+    number: 44,
+    state,
+    updated_at: state === 'open' ? '2026-12-13T00:00:00Z' : '2026-12-14T00:00:00Z',
+    html_url: 'https://github.com/' + repository.full_name + '/security/dependabot/44',
+    dependency: { package: { name: 'fixture' }, manifest_path: 'package-lock.json' },
+    security_advisory: {
+      cve_id: 'CVE-2026-12345',
+      ghsa_id: 'GHSA-fixture',
+      severity: 'critical',
+      summary: 'Fixture advisory',
+    },
+  });
+  let status = 'open';
+  vi.stubGlobal('fetch', (input: string, options?: RequestInit) => {
+    if (!String(input).startsWith('https://api.github.com/')) return realFetch(input, options);
+    github(input);
+    const url = new URL(input);
+    if (status === 'fixed' || url.searchParams.get('after') === token)
+      return Promise.resolve(Response.json([advisory(status)]));
+    url.searchParams.set('after', token);
+    return Promise.resolve(Response.json([], { headers: { link: '<' + url.href + '>; rel="next"' } }));
+  });
+  const headers = { Authorization: 'Bearer ' + accounts[0]!.tokens.accessToken };
+  const endpoint = base + '/api/vulnerabilities';
+  try {
+    const sync = () => realFetch(endpoint, { method: 'POST', headers });
+    const read = async () => (await realFetch(endpoint, { headers })).json();
+    for (const response of await Promise.all([sync(), sync()])) expect(response.status).toBe(202);
+    await expect.poll(async () => (await read()).findings[0]?.state).toBe('open');
+    expect(github).toHaveBeenCalledTimes(2);
+    const incidentId = (await read()).findings[0].incidentId;
+    expect(incidentId).toBeTypeOf('number');
+    const incidents = await (await realFetch(base + '/api/incidents', { headers })).json();
+    expect(incidents.incidents).toContainEqual(
+      expect.objectContaining({ id: incidentId, hasCve: true, severity: 'sev2' }),
+    );
+    await send('dependabot_alert', { alert: advisory('open') });
+    expect(await db.orm.public.AlertEvent.where({ incidentId, provider: 'github' }).all()).toHaveLength(1);
+    status = 'fixed';
+    await db.orm.public.RepositoryLink.where({ id: link!.id }).update({ cveAttemptedAt: null });
+    expect((await sync()).status).toBe(202);
+    await expect.poll(async () => (await read()).findings[0]).toMatchObject({ state: 'fixed', incidentId });
+    expect(await db.orm.public.IncidentEvent.where({ incidentId, eventType: 'recovery' }).all()).toHaveLength(1);
+    expect((await db.orm.public.Incident.where({ id: incidentId }).first())?.status).toBe('open');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

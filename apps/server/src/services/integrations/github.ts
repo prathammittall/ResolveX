@@ -23,7 +23,7 @@ export function githubAuthorizeUrl(companyId: number, userId: number): string {
   const payload = Buffer.from(JSON.stringify({ c: companyId, u: userId, e: Date.now() + 10 * 60_000 })).toString('base64url');
   const sig = createHmac('sha256', stateSecret()).update(payload).digest('base64url');
   const redirect = `${(process.env.PUBLIC_API_URL || process.env.APP_URL || 'http://localhost:3001').replace(/\/$/, '')}/api/integrations/github/callback`;
-  const params = new URLSearchParams({ client_id: process.env.GITHUB_CLIENT_ID!, redirect_uri: redirect, scope: 'repo read:org workflow', state: `${payload}.${sig}` });
+  const params = new URLSearchParams({ client_id: process.env.GITHUB_CLIENT_ID!, redirect_uri: redirect, scope: 'repo read:org workflow security_events', state: `${payload}.${sig}` });
   return `https://github.com/login/oauth/authorize?${params}`;
 }
 

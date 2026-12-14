@@ -1,3 +1,4 @@
+import { listCves, syncCompanyCves } from '../../integrations/cve-sync.js';
 import { listGithubRepositories, repositoryName, verifyGithubRepository } from '../../integrations/github-repositories.js';
 import { checks, githubActions } from '../../integrations/actions.js';
 import { randomBytes } from 'node:crypto';
@@ -36,6 +37,15 @@ const shapeEndpoint = (e: { secretEncrypted: string } & Record<string, unknown>)
 export async function integrationRoutes(ctx: RouteContext): Promise<Response | null> {
   const { segments: seg, method, auth, searchParams } = ctx;
   const companyId = auth.companyId;
+
+  if (seg[0] === 'vulnerabilities' && seg.length === 1) {
+    ctx.need('incidents:read');
+    if (method === 'GET') return ok(await listCves(companyId));
+    if (method === 'POST') {
+      await syncCompanyCves(companyId);
+      return ok({ queued: true }, 202);
+    }
+  }
 
   // ================= Outgoing webhooks =================
   if (seg[0] === 'webhook-endpoints') {
@@ -193,7 +203,7 @@ export async function integrationRoutes(ctx: RouteContext): Promise<Response | n
       if (method === 'PATCH') {
         const body = await parseBody(ctx, z.object({ projectId: z.string().uuid().nullable().optional(), serviceId: z.number().int().positive().nullable().optional() }).strict());
         if (body.serviceId && !(await db.orm.public.Service.where({ id: body.serviceId, companyId }).first())) throw notFound('Service');
-        await db.orm.public.RepositoryLink.where({ id }).update(body as never);
+        await db.orm.public.RepositoryLink.where({ id }).update({ ...body, ...(body.serviceId !== undefined && body.serviceId !== repo.serviceId ? { cveAttemptedAt: null, cveLockedUntil: null } : {}) });
         return ok({ repository: { id, fullName: repo.fullName, projectId: repo.projectId, serviceId: repo.serviceId, ...body } });
       }
       if (seg[4] === 'activity' && method === 'GET') {

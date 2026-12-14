@@ -146,18 +146,20 @@ export function githubActions(fullName: string, token: string) {
   return {
     workflows,
     install,
-    async vulnerabilities(after?: string) {
+    async vulnerabilities(after?: string, includeClosed = false) {
       let next: string | null = null;
       const alerts = await request<Array<{
+        state: string; updated_at: string;
         number: number; html_url: string; dependency: { package: { name: string }; manifest_path: string };
         security_advisory: { cve_id: string | null; ghsa_id: string; severity: string; summary: string };
         security_vulnerability?: { first_patched_version?: { identifier: string } | null };
-      }>>('/dependabot/alerts?state=open&per_page=25' + (after ? '&after=' + encodeURIComponent(after) : ''), 'GET', undefined, response => {
+      }>>('/dependabot/alerts?' + (includeClosed ? '' : 'state=open&') + 'per_page=25' + (after ? '&after=' + encodeURIComponent(after) : ''), 'GET', undefined, response => {
         const link = response.headers.get('link');
         const match = link?.split(',').find(part => /rel="next"/.test(part))?.match(/<([^>]+)>/);
         if (match?.[1]) { try { next = new URL(match[1]).searchParams.get('after'); } catch { next = null; } }
       });
       return { alerts: alerts.map(a => ({
+        state: a.state, updatedAt: a.updated_at,
         number: a.number, url: a.html_url, package: a.dependency.package.name, manifest: a.dependency.manifest_path,
         advisory: a.security_advisory.cve_id ?? a.security_advisory.ghsa_id, severity: a.security_advisory.severity,
         summary: a.security_advisory.summary, fix: a.security_vulnerability?.first_patched_version?.identifier ?? null,

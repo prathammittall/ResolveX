@@ -60,6 +60,7 @@ export interface ServiceItem {
 }
 
 export interface IncidentItem {
+  hasCve?: boolean;
   id: number;
   companyId: number;
   serviceId: number;

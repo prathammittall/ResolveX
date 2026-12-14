@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import { CveBadge, CveFindings, useCveFindings } from '../_components/CveFindings';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle, GitMerge, Inbox, Plus, Search, ShieldCheck } from 'lucide-react';
@@ -21,10 +22,11 @@ export default function IncidentsPage() {
   const { user } = useAuth();
   const responder = canRespond(user?.role);
   const members = useMembers();
-  const list = useApi<IncidentsResponse>('/api/incidents');
+  const cves = useCveFindings();
+  const list = useApi<IncidentsResponse>('/api/incidents', [cves.data && !cves.checking ? cves.data : null]);
   const groups = useApi<GroupsResponse>('/api/incidents/groups');
 
-  const [tab, setTab] = useState<'incidents' | 'groups'>('incidents');
+  const [tab, setTab] = useState<'incidents' | 'groups' | 'cves'>('incidents');
   const [status, setStatus] = useState<StatusFilter>('active');
   const [severity, setSeverity] = useState<IncidentSeverity | 'all'>('all');
   const [serviceId, setServiceId] = useState<string>('all');
@@ -88,13 +90,14 @@ export default function IncidentsPage() {
       <Tabs
         tabs={[
           { id: 'incidents', label: 'Incidents', count: incidents.length },
+          { id: 'cves', label: 'CVEs' },
           { id: 'groups', label: 'Correlated groups', count: groupCount },
         ]}
         value={tab}
         onChange={setTab}
       />
 
-      {tab === 'incidents' ? (
+      {tab === 'cves' ? <CveFindings sync={cves} /> : tab === 'incidents' ? (
         <>
           <div className="grid gap-3 rounded-2xl border border-[#dfdbcc] bg-white p-3.5 shadow-[0_2px_0_#dfdbcc] sm:grid-cols-2 lg:grid-cols-5">
             <Field label="Search" className="sm:col-span-2 lg:col-span-1">
@@ -203,6 +206,7 @@ export default function IncidentsPage() {
                       <td className="px-4 py-3">
                         <div className="flex min-w-0 items-center gap-3">
                           <SeverityBadge severity={inc.severity} />
+                          {inc.hasCve && <CveBadge />}
                           <div className="min-w-0">
                             <Link href={`/dashboard/incidents/${inc.id}`} className="block truncate font-bold text-[#14201a] hover:text-[#177a43] hover:underline">
                               {inc.title}

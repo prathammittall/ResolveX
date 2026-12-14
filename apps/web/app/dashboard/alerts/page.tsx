@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { CveBadge, CveFindings, useCveFindings } from '../_components/CveFindings';
+import { Tabs } from '../_components/kit';
 import Link from 'next/link';
 import { Bell, Inbox } from 'lucide-react';
 import { api } from '../../../lib/api';
@@ -28,6 +30,9 @@ const STATUS_FILTERS: (AlertProcessingStatus | 'all')[] = [
 ];
 
 export default function AlertsPage() {
+  const cves = useCveFindings();
+  const [tab, setTab] = useState<'alerts' | 'cves'>('alerts');
+  const [incidentId, setIncidentId] = useState('');
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +40,12 @@ export default function AlertsPage() {
 
   const [serviceId,setServiceId] = useState('');
   useEffect(() => {
-    setServiceId(new URLSearchParams(window.location.search).get('serviceId') ?? '');
+    const query = new URLSearchParams(window.location.search);
+    setServiceId(query.get('serviceId') ?? '');
+    setIncidentId(query.get('incidentId') ?? '');
+    if (query.get('tab') === 'cves') setTab('cves');
+  }, []);
+  useEffect(() => {
     (async () => {
       setLoading(true);
       setError(null);
@@ -48,11 +58,11 @@ export default function AlertsPage() {
         setLoading(false);
       }
     })();
-  }, []);
+  }, [cves.data && !cves.checking ? cves.data : null]);
 
   const filtered = alerts.filter((a) => (!serviceId || String(a.serviceId) === serviceId) && (status === 'all' || a.processingStatus === status));
 
-  if (loading) return <PageLoader />;
+
 
   return (
     <div className="space-y-6">
@@ -64,6 +74,8 @@ export default function AlertsPage() {
         </p>
       </div>
 
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'alerts', label: 'Alerts' }, { id: 'cves', label: 'CVEs' }]} />
+      {tab === 'cves' ? <CveFindings sync={cves} serviceId={serviceId} incidentId={incidentId} /> : loading && alerts.length === 0 ? <PageLoader /> : <>
       {error && <ErrorBanner message={error} />}
 
       <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-2xl border border-[#dfdbcc] shadow-[0_1px_0_#dfdbcc]">
@@ -115,6 +127,7 @@ export default function AlertsPage() {
                     </td>
                     <td className="px-5 py-3.5">
                       <strong>{a.provider} · {a.eventType}</strong>
+                      {a.provider === "github" && a.providerEventId.startsWith("dependabot_alert:") && <CveBadge />}
                       <p className="max-w-md break-words">{a.message}</p>
                       <span className="break-all font-mono text-xs text-[#5f6b64]">{a.providerEventId}</span>
                     </td>
@@ -144,6 +157,7 @@ export default function AlertsPage() {
           </div>
         </div>
       )}
+      </>}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { and } from '@prisma/orm-postgres/orm-client';
 import { z } from 'zod';
 import { db } from '../../prisma/db.js';
 import {
@@ -89,8 +90,13 @@ export async function listIncidents(
 
     result.sort((a, b) => b.detectedAt.localeCompare(a.detectedAt));
 
+    const cveEvidence = result.length ? await db.orm.public.AlertEvent.select('incidentId').where(a => and(
+      a.incidentId.in(result.map(i => i.id)), a.provider.eq('github'), a.providerEventId.ilike('dependabot\\_alert:%'),
+    )).all() : [];
+    const cveIncidentIds = new Set(cveEvidence.map(alert => alert.incidentId));
     const data = result.map((i) => ({
       ...shapeIncident(i),
+      hasCve: cveIncidentIds.has(i.id),
       serviceName: serviceName.get(i.serviceId) ?? 'Unknown',
     }));
 
@@ -148,6 +154,7 @@ export async function getIncident(companyId: number, id: number): Promise<Respon
       ok: true,
       incident: {
         ...shapeIncident(incident),
+        hasCve: alerts.some(a => a.provider === "github" && a.providerEventId.startsWith("dependabot_alert:")),
         serviceName: service?.name ?? 'Unknown',
         assignedResponderName: userDisplayName(assignee),
       },

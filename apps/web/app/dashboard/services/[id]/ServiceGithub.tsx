@@ -36,7 +36,9 @@ export function ServiceGithub({ serviceId, admin, tick }: { serviceId: number; a
           </Button>
         }
       >
-        {error && <ErrorBanner message={error} />}
+        {data?.repositories.length ? <Link className="mb-3 inline-block text-sm text-[#177a43] underline"
+        href={`/dashboard/alerts?tab=cves&serviceId=${serviceId}`}>View service CVEs</Link> : null}
+      {error && <ErrorBanner message={error} />}
         {!data && !error && <p>Loading repository links…</p>}
         {data?.repositories.length === 0 && (
           <p className="text-sm">

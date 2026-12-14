@@ -1,0 +1,212 @@
+[
+  {
+    "id": "column.public.RepositoryLink.cveAttemptedAt",
+    "label": "Add column \"cveAttemptedAt\" to \"RepositoryLink\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "cveAttemptedAt",
+        "table": "RepositoryLink"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"cveAttemptedAt\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "RepositoryLink",
+          "cveAttemptedAt"
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"cveAttemptedAt\"",
+        "sql": "ALTER TABLE \"public\".\"RepositoryLink\" ADD COLUMN \"cveAttemptedAt\" timestamptz"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"cveAttemptedAt\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "RepositoryLink",
+          "cveAttemptedAt"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.RepositoryLink.cveLockedUntil",
+    "label": "Add column \"cveLockedUntil\" to \"RepositoryLink\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "cveLockedUntil",
+        "table": "RepositoryLink"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"cveLockedUntil\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "RepositoryLink",
+          "cveLockedUntil"
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"cveLockedUntil\"",
+        "sql": "ALTER TABLE \"public\".\"RepositoryLink\" ADD COLUMN \"cveLockedUntil\" timestamptz"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"cveLockedUntil\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "RepositoryLink",
+          "cveLockedUntil"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.RepositoryLink.cveSnapshot",
+    "label": "Add column \"cveSnapshot\" to \"RepositoryLink\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "cveSnapshot",
+        "table": "RepositoryLink"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"cveSnapshot\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "RepositoryLink",
+          "cveSnapshot"
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"cveSnapshot\"",
+        "sql": "ALTER TABLE \"public\".\"RepositoryLink\" ADD COLUMN \"cveSnapshot\" jsonb"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"cveSnapshot\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "RepositoryLink",
+          "cveSnapshot"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.RepositoryLink.cveSyncError",
+    "label": "Add column \"cveSyncError\" to \"RepositoryLink\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "cveSyncError",
+        "table": "RepositoryLink"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"cveSyncError\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "RepositoryLink",
+          "cveSyncError"
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"cveSyncError\"",
+        "sql": "ALTER TABLE \"public\".\"RepositoryLink\" ADD COLUMN \"cveSyncError\" text"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"cveSyncError\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "RepositoryLink",
+          "cveSyncError"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.public.RepositoryLink.cveSyncedAt",
+    "label": "Add column \"cveSyncedAt\" to \"RepositoryLink\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "cveSyncedAt",
+        "table": "RepositoryLink"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"cveSyncedAt\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "RepositoryLink",
+          "cveSyncedAt"
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"cveSyncedAt\"",
+        "sql": "ALTER TABLE \"public\".\"RepositoryLink\" ADD COLUMN \"cveSyncedAt\" timestamptz"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"cveSyncedAt\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "RepositoryLink",
+          "cveSyncedAt"
+        ]
+      }
+    ]
+  }
+]

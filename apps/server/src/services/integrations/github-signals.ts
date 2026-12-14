@@ -22,6 +22,8 @@ type Signal = {
   branch?: string;
   occurredAt: string;
   refs: string[];
+  /** REST snapshots can overlap webhook deliveries of the same Dependabot state. */
+  reconcile?: boolean;
 };
 
 // Only signed terminal events for the same service, repository and workflow/environment/alert
@@ -38,12 +40,31 @@ export async function recordGithubSignal(signal: Signal) {
     const service = await tx.orm.public.Service.where({ companyId, id: serviceId }).forNoKeyUpdate().first();
     if (!service) return;
     const events = tx.orm.public.GitHubEvent;
-    if (await events.where({ companyId, kind, externalId }).first()) return;
+    const linkedIncident = async (eventId: number) =>
+      (
+        await tx.orm.public.AlertEvent.where({
+          serviceId,
+          provider: 'github',
+          providerEventId: kind + ':' + eventId,
+        }).first()
+      )?.incidentId ?? undefined;
+    const duplicate = await events.where({ companyId, kind, externalId }).first();
+    if (duplicate) return signal.reconcile ? { linked: await linkedIncident(duplicate.id) } : undefined;
     const previous = await events
       .where((e) => and(e.companyId.eq(companyId), e.kind.eq(kind), e.externalId.ilike(prefix + '%')))
       .orderBy((e) => e.occurredAt.desc())
       .limit(1)
       .first();
+    const dependabot = kind === 'dependabot_alert';
+    const openState = (value: string | null) => value === 'open' || value === 'reopened';
+    if (dependabot && previous) {
+      const stale = Date.parse(previous.occurredAt) > Date.parse(occurredAt);
+      const sameState = previous.state === state || (openState(previous.state) && openState(state));
+      if (stale || sameState) {
+        return signal.reconcile ? { linked: await linkedIncident(previous.id) } : undefined;
+      }
+    }
+    if (signal.reconcile && !signal.failed && !previous) return;
     const row = await events.create({
       companyId,
       repository,
@@ -85,16 +106,10 @@ export async function recordGithubSignal(signal: Signal) {
       const incident = await tx.orm.public.Incident.where((i) =>
         and(i.companyId.eq(companyId), i.serviceId.eq(serviceId), i.status.neq('resolved')),
       ).first();
-      if (
-        !incident ||
-        !(await tx.orm.public.AlertEvent.where({
-          serviceId,
-          incidentId: incident.id,
-          provider: 'github',
-          providerEventId: kind + ':' + previous.id,
-        }).first())
-      )
-        return;
+      const priorIncidentId = await linkedIncident(previous.id);
+      if (!incident || priorIncidentId !== incident.id) {
+        return signal.reconcile ? { linked: priorIncidentId } : undefined;
+      }
       await linkAlert(incident.id);
       await tx.orm.public.IncidentEvent.create({
         incidentId: incident.id,
@@ -118,6 +133,7 @@ export async function recordGithubSignal(signal: Signal) {
     return { ...opened, row, recovered: false };
   });
   if (!result) return;
+  if (!result.row) return result.linked;
   if (result.created)
     await afterIncidentOpened(result.incidentId).catch(() =>
       log.error('github.routing_failed', { incidentId: result.incidentId }),

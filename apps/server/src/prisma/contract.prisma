@@ -1273,6 +1273,12 @@ model RepositoryLink {
   defaultBranch          String?
   createdAt              TimestamptzString @default(now())
 
+  cveSnapshot            Jsonb?
+  cveAttemptedAt         TimestamptzString?
+  cveSyncedAt            TimestamptzString?
+  cveLockedUntil         TimestamptzString?
+  cveSyncError           String?
+
   @@unique([companyId, fullName])
   @@index([fullName])
 }
