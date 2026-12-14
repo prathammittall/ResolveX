@@ -1,12 +1,11 @@
+import { runtimeFailures, runtimeLimits, type DiagnosticEvidence } from './diagnostics.js';
 import { z } from 'zod';
 import { safeRequest, type SafeResponse } from '../../lib/safe-http.js';
 
 export const actuatorSettings = z.object({
   type: z.literal('actuator_health'),
   collectRuntime: z.boolean(),
-  maxCpuPercent: z.number().min(0).max(100).optional(),
-  minDiskFreeMiB: z.number().nonnegative().max(10_000_000).optional(),
-  maxPoolPending: z.number().int().nonnegative().max(10_000).optional(),
+  ...runtimeLimits,
 }).strict();
 
 export type ActuatorSettings = z.infer<typeof actuatorSettings>;
@@ -35,12 +34,7 @@ const runtimeMeters = [
   ['disk.free', 'Free disk space', 'bytes', 'VALUE'],
 ] as const;
 
-export type ActuatorEvidence = {
-  primary: Health | null;
-  groups: Array<{ name: string; status: string | null }>;
-  build: { artifact?: string; version?: string; commit?: string } | null;
-  metrics: Array<{ name: string; label: string; unit: string; value: number | null }>;
-};
+export type ActuatorEvidence = DiagnosticEvidence;
 
 export function actuatorRoot(rawUrl: string): URL | null {
   const url = new URL(rawUrl);
@@ -139,21 +133,6 @@ export async function collectActuator(
     const causes = failed.slice(0, 6).map(c => `${c.path} (${c.status})`).join(', ');
     return { response, evidence, error: `Actuator health ${health.status}${causes ? ', failing components: ' + causes : ''}.`.slice(0, 500) };
   }
-  const metricRules = [
-    { name: 'hikaricp.connections.pending', label: 'DB waiting threads', limit: settings.maxPoolPending, direction: 'max', factor: 1, unit: 'threads' },
-    { name: 'process.cpu.usage', label: 'Process CPU', limit: settings.maxCpuPercent, direction: 'max', factor: 100, unit: '%' },
-    { name: 'disk.free', label: 'Free disk space', limit: settings.minDiskFreeMiB, direction: 'min', factor: 1 / 1024 ** 2, unit: 'MiB' },
-  ];
-  const breaches: string[] = [];
-  for (const rule of metricRules) {
-    if (rule.limit === undefined) continue;
-    const reading = metrics.find(metric => metric.name === rule.name)?.value;
-    if (reading == null) {
-      breaches.push(`${rule.label} unavailable for configured threshold`);
-    } else if (rule.direction === 'max' ? reading * rule.factor > rule.limit : reading * rule.factor < rule.limit) {
-      const direction = rule.direction === 'max' ? 'above' : 'below';
-      breaches.push(`${rule.label} ${direction} ${rule.limit} ${rule.unit}`);
-    }
-  }
+  const breaches = runtimeFailures(metrics, settings, 'hikaricp.connections.pending');
   return { response, evidence, error: breaches.length ? 'Actuator runtime: ' + breaches.join(', ') + '.' : null };
 }

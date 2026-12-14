@@ -1,4 +1,4 @@
-export type ActuatorEvidence = {
+export type DiagnosticEvidence = {
   primary: { status: string; components: Array<{ path: string; status: string }> } | null;
   groups: Array<{ name: string; status: string | null }>;
   build: { artifact?: string; version?: string; commit?: string } | null;
@@ -14,20 +14,20 @@ function displayMetric(value: number | null, unit: string) {
   return value.toLocaleString();
 }
 
-export function ActuatorSnapshot({ evidence }: { evidence: ActuatorEvidence }) {
+export function DiagnosticSnapshot({ evidence }: { evidence: DiagnosticEvidence }) {
   const components = evidence.primary?.components ?? [];
   const build = [evidence.build?.artifact, evidence.build?.version, evidence.build?.commit].filter(Boolean);
   return (
     <div className="space-y-4 text-sm text-[#3d4a42]">
       <p>Selected health endpoint <strong>{evidence.primary?.status ?? 'Unavailable'}</strong></p>
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      {evidence.groups.length > 0 && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {evidence.groups.map(group => (
           <div key={group.name} className="rounded-lg bg-[#fbfaf6] p-2">
             <dt>{group.name === 'health' ? 'Overall health' : group.name.endsWith('liveness') ? 'Liveness' : 'Readiness'}</dt>
             <dd className="font-semibold">{group.status ?? 'Unavailable'}</dd>
           </div>
         ))}
-      </dl>
+      </dl>}
       <div>
         <h4 className="mb-1 font-semibold">Health components</h4>
         {components.length ? (

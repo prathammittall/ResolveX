@@ -162,3 +162,57 @@ it('records Actuator component and runtime evidence, opens an incident and verif
     api.close();
   }
 });
+
+it('uses portable component health and runtime data to open and mitigate a service incident', async () => {
+  const service = await db.orm.public.Service.create({
+    companyId, name: 'Inventory', serviceType: 'api', environment: 'production', criticality: 'high',
+  });
+  let databaseDown = true;
+  let cpu = 0.92;
+  const fixture = createServer((_req, res) => {
+    res.end(JSON.stringify({
+      schemaVersion: 1, status: 'up', components: { db: { status: databaseDown ? 'down' : 'up' } },
+      build: { version: 'v2.1' }, metrics: { 'process.cpu.usage': cpu },
+    }));
+  });
+  const api = createServer(createApp({ allowedOrigins: [] }));
+  try {
+    const target = new URL(await listen(fixture));
+    vi.stubEnv('ALLOW_PRIVATE_NETWORK_TARGETS', 'true');
+    vi.stubEnv('OUTBOUND_ALLOWED_PORTS', target.port);
+    const base = `${await listen(api)}/api/monitors`;
+    const headers = { Authorization: `Bearer ${accounts[0]!.tokens.accessToken}`, 'Content-Type': 'application/json' };
+    const created = await fetch(base, { method: 'POST', headers, body: JSON.stringify({
+      serviceId: service.id, name: 'Inventory diagnostics', url: `${target.origin}/health/diagnostics`,
+      retries: 0, failureThreshold: 1, recoveryThreshold: 1, autoCreateTask: false,
+      assertions: [{ type: 'service_diagnostics', format: 'diagnostics', maxCpuPercent: 80 }],
+    }) });
+    expect(created.status).toBe(201);
+    const { monitor } = await created.json();
+    const run = async () => {
+      const res = await fetch(`${base}/${monitor.id}/run`, { method: 'POST', headers });
+      expect(res.status).toBe(200);
+      return (await res.json()).monitor;
+    };
+    expect((await run()).lastError).toContain('db (DOWN)');
+    const incident = await db.orm.public.Incident.where({ serviceId: service.id }).first();
+    expect(incident).toMatchObject({ status: 'open', description: expect.stringContaining('v2.1') });
+
+    databaseDown = false;
+    expect((await run()).lastError).toContain('Process CPU above 80');
+    const detail = await (await fetch(`${base}/${monitor.id}`, { headers })).json();
+    expect(detail.latestCheck.diagnostics).toMatchObject({
+      source: 'diagnostics', primary: { status: 'UP' },
+      metrics: expect.arrayContaining([expect.objectContaining({ name: 'process.cpu.usage', value: 0.92 })]),
+    });
+    expect((await db.orm.public.Incident.where({ id: incident!.id }).first())?.status).toBe('open');
+
+    cpu = 0.2;
+    expect((await run()).status).toBe('healthy');
+    expect((await db.orm.public.Incident.where({ id: incident!.id }).first())?.status).toBe('mitigated');
+  } finally {
+    vi.unstubAllEnvs();
+    fixture.close();
+    api.close();
+  }
+});

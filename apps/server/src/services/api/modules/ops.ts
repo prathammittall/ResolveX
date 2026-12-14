@@ -1,3 +1,4 @@
+import { serviceDiagnosticsSettings } from '../../monitoring/service-diagnostics.js';
 import { actuatorRoot, actuatorSettings } from '../../monitoring/actuator.js';
 import { serviceTelemetry } from '../../monitoring/assessment.js';
 import { z } from 'zod';
@@ -14,6 +15,7 @@ import { activeMaintenanceFor } from '../../incident-engine/maintenance.js';
 const severity = z.enum(['sev1', 'sev2', 'sev3', 'sev4']);
 const assertion = z.discriminatedUnion('type', [
   actuatorSettings,
+  serviceDiagnosticsSettings,
   z.object({ type: z.literal('body_contains'), value: z.string().min(1).max(500) }),
   z.object({ type: z.literal('body_not_contains'), value: z.string().min(1).max(500) }),
   z.object({ type: z.literal('header_equals'), name: z.string().min(1).max(100), value: z.string().max(500) }),
@@ -49,17 +51,21 @@ function shapeMonitor(m: Record<string, unknown> & { headersEncrypted: string | 
   return { ...rest, headerNames: Array.isArray(m.headerNames) ? m.headerNames : [] };
 }
 
-function validateActuator(url: string, method: string, assertions: unknown) {
+function validateDiagnostics(url: string, method: string, assertions: unknown) {
   const policies = z.array(assertion).safeParse(assertions ?? []);
   if (!policies.success) return;
-  const actuator = policies.data.filter(policy => policy.type === 'actuator_health');
-  if (actuator.length === 0) return;
-  if (actuator.length > 1 || method !== 'GET' || !actuatorRoot(url)) {
-    throw badRequest('Use one Actuator assertion with GET and an Actuator /health or health group URL.');
+  const diagnostic = policies.data.filter(policy => policy.type === 'actuator_health' || policy.type === 'service_diagnostics');
+  const policy = diagnostic[0];
+  if (!policy) return;
+  if (diagnostic.length > 1 || method !== 'GET') {
+    throw badRequest('Use one diagnostic assertion with a GET request.');
   }
-  const policy = actuator[0]!;
-  if (!policy.collectRuntime && [policy.maxPoolPending, policy.maxCpuPercent, policy.minDiskFreeMiB].some(limit => limit !== undefined)) {
-    throw badRequest('Enable runtime metrics to use a runtime threshold.');
+  if (policy.type === 'actuator_health' && !actuatorRoot(url)) {
+    throw badRequest('Use an Actuator /health or health group URL.');
+  }
+  const supportsLimits = policy.type === 'actuator_health' ? policy.collectRuntime : policy.format === 'diagnostics';
+  if (!supportsLimits && [policy.maxPoolPending, policy.maxCpuPercent, policy.minDiskFreeMiB].some(limit => limit !== undefined)) {
+    throw badRequest('Use a diagnostics format with runtime metrics to set runtime limits.');
   }
 }
 
@@ -119,7 +125,7 @@ export async function opsRoutes(ctx: RouteContext): Promise<Response | null> {
       const body = await parseBody(ctx, monitorCreate);
       await serviceOf(companyId, body.serviceId);
       safeUrlOrThrow(body.url);
-      validateActuator(body.url, body.method, body.assertions);
+      validateDiagnostics(body.url, body.method, body.assertions);
       const headers = body.headers ?? {};
       const row = await db.orm.public.Monitor.create({
         companyId,
@@ -151,7 +157,7 @@ export async function opsRoutes(ctx: RouteContext): Promise<Response | null> {
     if (seg[1] === 'test' && method === 'POST') {
       const body = await parseBody(ctx, monitorCreate.partial({ serviceId: true, name: true }));
       safeUrlOrThrow(body.url);
-      validateActuator(body.url, body.method, body.assertions);
+      validateDiagnostics(body.url, body.method, body.assertions);
       const headers = body.headers ?? {};
       const result = await performCheck({
         ...body,
@@ -168,16 +174,21 @@ export async function opsRoutes(ctx: RouteContext): Promise<Response | null> {
     if (seg.length === 2 && method === 'GET') {
       const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
       const checks = await db.orm.public.MonitorCheck.select('checkedAt', 'status', 'latencyMs').where((c) => and(c.monitorId.eq(id), c.checkedAt.gte(since))).orderBy((c) => c.checkedAt.asc()).all();
-      const hasActuator = Array.isArray(monitor.assertions) && monitor.assertions.some(a => a && typeof a === 'object' && 'type' in a && a.type === 'actuator_health');
-      const latestCheck = hasActuator
+      const hasDiagnostics = Array.isArray(monitor.assertions) && monitor.assertions.some(a =>
+        a && typeof a === 'object' && 'type' in a && (a.type === 'actuator_health' || a.type === 'service_diagnostics')
+      );
+      const latest = hasDiagnostics
         ? await db.orm.public.MonitorCheck.select('actuator', 'checkedAt').where({ monitorId: id }).orderBy(c => c.checkedAt.desc()).first()
         : null;
+      const data = latest?.actuator;
+      const portable = data && typeof data === 'object' && 'source' in data;
+      const latestCheck = latest ? { checkedAt: latest.checkedAt, actuator: portable ? null : data, diagnostics: portable ? data : null } : null;
       return ok({ monitor: shapeMonitor(monitor), latestCheck, stats24h: summarizeChecks(checks), series: bucketize(checks, 15 * 60_000) });
     }
     if (seg.length === 2 && method === 'PATCH') {
       const body = await parseBody(ctx, monitorUpdate);
       if (body.url) safeUrlOrThrow(body.url);
-      validateActuator(body.url ?? monitor.url, body.method ?? monitor.method, body.assertions ?? monitor.assertions);
+      validateDiagnostics(body.url ?? monitor.url, body.method ?? monitor.method, body.assertions ?? monitor.assertions);
       const update: Record<string, unknown> = { ...body };
       if (body.headers !== undefined) {
         delete update.headers;

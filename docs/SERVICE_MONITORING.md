@@ -37,11 +37,12 @@ In ResolveX, open **Monitors → New monitor**, choose a preset, enter the servi
 |---|---|---|
 | Spring Boot Actuator readiness | `/actuator/health/readiness` | HTTP 200 and JSON `status: UP` |
 | Spring Boot Actuator overall health | `/actuator/health` | HTTP 200 and JSON `status: UP` |
-| NestJS Terminus | `/health` | HTTP 200 and JSON `status: ok` |
-| ASP.NET Core | `/health/ready` | HTTP 200 |
-| Custom readiness (FastAPI, Express, Django or Go) | `/readyz` | HTTP 200, with optional body assertions |
+| NestJS Terminus | `/health` | Terminus reports `ok` and no component failures |
+| ASP.NET Core | `/health/ready` | Health Checks reports `Healthy` and no component failures |
+| Python, .NET, JavaScript, PHP or Go diagnostics | `/health/diagnostics` | Versioned diagnostics show healthy components and in-range configured metrics |
+| Custom HTTP readiness | `/readyz` | HTTP 200, with optional body assertions |
 
-These paths are editable. Each service must expose the chosen endpoint, and Spring Boot must enable readiness probes for its readiness group. The presets create ordinary HTTP monitors, so the same failure thresholds, incident workflow and recovery checks apply. Configure OTLP instrumentation and external probes independently when you also want real request metrics and network phase timings.
+These paths are editable. Each service must expose the chosen endpoint, and Spring Boot must enable readiness probes for its readiness group. The presets create ordinary HTTP monitors, so the same failure thresholds, incident workflow and recovery checks apply. Configure OTLP instrumentation and external probes independently when you also want real request metrics and network phase timings. See the [backend diagnostics guide](BACKEND_DIAGNOSTICS.md) for response formats and code examples.
 
 ## Pull integration available today
 

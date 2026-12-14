@@ -1,3 +1,4 @@
+import { collectServiceDiagnostics, type ServiceDiagnosticsSettings } from './service-diagnostics.js';
 import { collectActuator, type ActuatorEvidence, type ActuatorSettings } from './actuator.js';
 import { and, or } from '@prisma/orm-postgres/orm-client';
 import { db } from '../../prisma/db.js';
@@ -10,6 +11,7 @@ import type { IncidentSeverityValue } from '../incident-engine/types.js';
 
 export type Assertion =
   | ActuatorSettings
+  | ServiceDiagnosticsSettings
   | { type: 'body_contains'; value: string }
   | { type: 'body_not_contains'; value: string }
   | { type: 'header_equals'; name: string; value: string }
@@ -28,6 +30,7 @@ export type CheckOutcome = {
   error: string | null;
   attempt: number;
   actuator?: ActuatorEvidence;
+  diagnostics?: ActuatorEvidence;
 };
 
 function readJsonPath(value: unknown, path: string): unknown {
@@ -92,12 +95,14 @@ export async function performCheck(monitor: NonNullable<MonitorRow>): Promise<Ch
   const expected = Array.isArray(monitor.expectedStatusCodes) ? (monitor.expectedStatusCodes as number[]) : [200];
   const assertions = Array.isArray(monitor.assertions) ? (monitor.assertions as Assertion[]) : [];
   const actuator = assertions.find(a => a.type === 'actuator_health');
+  const diagnostics = assertions.find(a => a.type === 'service_diagnostics');
   const headers = headersOf(monitor);
   const attempts = Math.min(Math.max(monitor.retries, 0), 5) + 1;
   let last: CheckOutcome = { status: 'down', statusCode: null, latencyMs: null, error: 'Not attempted', attempt: 0 };
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      const observation = actuator ? await collectActuator(monitor.url, actuator, headers, monitor.timeoutMs) : null;
+      const observation = actuator ? await collectActuator(monitor.url, actuator, headers, monitor.timeoutMs)
+        : diagnostics ? await collectServiceDiagnostics(monitor.url, diagnostics, headers, monitor.timeoutMs) : null;
       const res = observation?.response ?? await safeRequest({
         url: monitor.url,
         method: monitor.method,
@@ -108,7 +113,7 @@ export async function performCheck(monitor: NonNullable<MonitorRow>): Promise<Ch
       });
       const statusOk = expected.length === 0 ? res.status >= 200 && res.status < 400 : expected.includes(res.status);
       const assertionError = observation?.error ?? (statusOk ? evaluateAssertions(assertions, res) : null);
-      const details = observation ? { actuator: observation.evidence } : {};
+      const details = observation ? diagnostics ? { diagnostics: observation.evidence } : { actuator: observation.evidence } : {};
       if (!statusOk) {
         last = { status: 'down', statusCode: res.status, latencyMs: res.latencyMs, ...details, error: assertionError ?? `Unexpected status ${res.status} (expected ${expected.join(', ') || '2xx/3xx'})`, attempt };
       } else if (assertionError) {
@@ -137,6 +142,7 @@ export async function runMonitor(monitorId: number): Promise<void> {
   const nowIso = now.toISOString();
   const maintenance = await activeMaintenanceFor(monitor.companyId, monitor.serviceId, monitor.severity);
 
+  const evidence = outcome.diagnostics ?? outcome.actuator;
   await db.orm.public.MonitorCheck.create({
     companyId: monitor.companyId,
     monitorId: monitor.id,
@@ -146,7 +152,8 @@ export async function runMonitor(monitorId: number): Promise<void> {
     latencyMs: outcome.latencyMs,
     error: outcome.error,
     attempt: outcome.attempt,
-    ...(outcome.actuator ? { actuator: outcome.actuator } : {}),
+    // The nullable JSONB column originally stored Actuator snapshots. Source tags identify newer formats.
+    ...(evidence ? { actuator: evidence } : {}),
     checkedAt: nowIso,
   });
 
@@ -185,12 +192,12 @@ export async function runMonitor(monitorId: number): Promise<void> {
   // Verified outage: crossed the threshold (or still failing with no open incident, e.g. one was resolved early).
   if (failing && status === 'down' && !maintenance) {
     const open = await db.orm.public.Incident.where((i) => and(i.serviceId.eq(service.id), i.status.neq('resolved'))).first();
-    const changedActuatorEvidence = outcome.actuator && failures > monitor.failureThreshold && outcome.error !== monitor.lastError;
-    if (failures === monitor.failureThreshold || !open || changedActuatorEvidence) {
-      const build = outcome.actuator?.build;
+    const changedEvidence = evidence && failures > monitor.failureThreshold && outcome.error !== monitor.lastError;
+    if (failures === monitor.failureThreshold || !open || changedEvidence) {
+      const build = evidence?.build;
       const identity = [build?.artifact, build?.version, build?.commit].filter(Boolean);
-      const measurements = outcome.error?.startsWith('Actuator runtime:')
-        ? outcome.actuator?.metrics.filter(m => ['process.cpu.usage', 'disk.free', 'hikaricp.connections.pending'].includes(m.name)).map(m => m.name + '=' + (m.value ?? 'unavailable'))
+      const measurements = outcome.error && /^(Actuator|Service) runtime:/.test(outcome.error)
+        ? evidence?.metrics.filter(m => ['process.cpu.usage', 'disk.free', 'hikaricp.connections.pending', 'db.pool.pending'].includes(m.name)).map(m => m.name + '=' + (m.value ?? 'unavailable'))
         : undefined;
       const context = [identity.length ? 'Build: ' + identity.join(' ') + '.' : '', measurements?.length ? 'Metric samples: ' + measurements.join(', ') + '.' : ''].filter(Boolean).join(' ');
       await openOrAttachIncident({
