@@ -1,0 +1,15 @@
+# Optional Linux workaround when the build bridge cannot reach npm.
+# Use only with trusted build inputs. Runtime networks are unchanged.
+services:
+  migrate:
+    build:
+      network: host
+  api:
+    build:
+      network: host
+  worker:
+    build:
+      network: host
+  web:
+    build:
+      network: host
