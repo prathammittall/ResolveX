@@ -1,0 +1,29 @@
+# Use an external PostgreSQL database (DATABASE_URL from .env) and pass through
+# existing local credentials instead of starting the bundled postgres/migrate containers.
+#
+# Usage (with observability stack):
+#   docker compose -f docker-compose.yml -f docker-compose.observability.yml -f docker-compose.external-db.yml up -d
+x-external-server-env: &external-server-env
+  DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
+  NODE_OPTIONS: ${NODE_OPTIONS:---network-family-autoselection-attempt-timeout=2000 --dns-result-order=ipv4first}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  ALERT_WEBHOOK_SECRET: ${ALERT_WEBHOOK_SECRET:-}
+  AUTH_REQUIRE_OTP: ${AUTH_REQUIRE_OTP:-false}
+
+services:
+  postgres:
+    profiles: ["local-postgres"]
+
+  migrate:
+    profiles: ["local-postgres"]
+    environment: *external-server-env
+    depends_on: !reset []
+
+  api:
+    environment: *external-server-env
+    depends_on: !reset []
+
+  worker:
+    environment: *external-server-env
+    depends_on: !reset []
