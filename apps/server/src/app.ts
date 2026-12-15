@@ -11,7 +11,7 @@ import { publicRoutes } from './services/api/public-routes.js';
 import { db } from './prisma/db.js';
 import { log } from './lib/logger.js';
 
-const AUTH_PATHS = ['/api/auth', '/auth', '/register', '/login', '/refresh', '/logout', '/me', '/google', '/verify-otp', '/resend-otp'];
+const AUTH_PATHS = ['/api/auth', '/auth', '/register', '/login', '/refresh', '/logout', '/me', '/google', '/github', '/verify-otp', '/resend-otp'];
 const BODY_LIMIT = '1mb';
 
 const MIN = 60_000;
@@ -28,7 +28,7 @@ export const DEFAULT_RATE_LIMITS: Record<RateLimitName, RateLimitRule> = {
   otp: { windowMs: 15 * MIN, max: 30 }, // per IP
 };
 
-const LOGIN_PATHS = ['/api/auth/login', '/auth/login', '/login', '/api/auth/google', '/auth/google', '/google'];
+const LOGIN_PATHS = ['/api/auth/login', '/auth/login', '/login', '/api/auth/google', '/auth/google', '/google', '/api/auth/github', '/auth/github', '/github'];
 const REGISTER_PATHS = ['/api/auth/register', '/auth/register', '/register'];
 const REFRESH_PATHS = ['/api/auth/refresh', '/auth/refresh', '/refresh'];
 const OTP_PATHS = ['/api/auth/verify-otp', '/auth/verify-otp', '/verify-otp', '/api/auth/resend-otp', '/auth/resend-otp', '/resend-otp'];

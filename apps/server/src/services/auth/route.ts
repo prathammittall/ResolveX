@@ -4,6 +4,7 @@ import {
   verifyOtp,
   resendOtp,
   googleLogin,
+  githubLogin,
   logout,
   refresh,
   register,
@@ -207,6 +208,113 @@ export async function handleGoogleCallback(req: Request, options?: AuthControlle
   }
 }
 
+export function handleGithubRedirect(req: Request): Response {
+  const url = new URL(req.url);
+  const appUrl = (process.env.APP_URL || `${url.protocol}//${url.host}`).replace(/\/$/, '');
+  const redirectUri = `${appUrl}/api/auth/github/callback`;
+  const next = url.searchParams.get('next') || '/dashboard';
+
+  const clientId = process.env.GITHUB_CLIENT_ID;
+  if (!clientId) {
+    return Response.redirect(`${appUrl}/login?error=GitHub+login+is+not+configured`, 302);
+  }
+
+  const githubAuthUrl = new URL('https://github.com/login/oauth/authorize');
+  githubAuthUrl.searchParams.set('client_id', clientId);
+  githubAuthUrl.searchParams.set('redirect_uri', redirectUri);
+  githubAuthUrl.searchParams.set('scope', 'read:user user:email');
+  githubAuthUrl.searchParams.set('state', next);
+  githubAuthUrl.searchParams.set('allow_signup', 'true');
+
+  return Response.redirect(githubAuthUrl.toString(), 302);
+}
+
+export async function handleGithubCallback(req: Request, options?: AuthControllerOptions): Promise<Response> {
+  const url = new URL(req.url);
+  const code = url.searchParams.get('code');
+  const error = url.searchParams.get('error');
+  const state = url.searchParams.get('state') || '/dashboard';
+  const target = state.startsWith('/') && !state.startsWith('//') && !state.includes('\\') ? state : '/dashboard';
+  const appUrl = (process.env.APP_URL || `${url.protocol}//${url.host}`).replace(/\/$/, '');
+
+  if (error || !code) {
+    const errorMsg = error || 'GitHub sign-in was canceled';
+    return Response.redirect(`${appUrl}/login?error=${encodeURIComponent(errorMsg)}`, 302);
+  }
+
+  const clientId = process.env.GITHUB_CLIENT_ID;
+  const clientSecret = process.env.GITHUB_CLIENT_SECRET;
+  const redirectUri = `${appUrl}/api/auth/github/callback`;
+
+  try {
+    const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId || '',
+        client_secret: clientSecret || '',
+        redirect_uri: redirectUri,
+      }),
+    });
+
+    if (!tokenRes.ok) {
+      const errText = await tokenRes.text().catch(() => '');
+      console.warn('GitHub token exchange failed:', tokenRes.status, errText);
+      return Response.redirect(`${appUrl}/login?error=GitHub+authentication+failed`, 302);
+    }
+
+    const tokenData = (await tokenRes.json()) as { access_token?: string; error?: string };
+    if (!tokenData.access_token) {
+      console.warn('GitHub token exchange returned no access token:', tokenData.error);
+      return Response.redirect(`${appUrl}/login?error=GitHub+authentication+failed`, 302);
+    }
+
+    const accessToken = tokenData.access_token;
+    const ghHeaders = {
+      Authorization: `Bearer ${accessToken}`,
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'ResolveX-App',
+    };
+
+    const userRes = await fetch('https://api.github.com/user', { headers: ghHeaders });
+    if (!userRes.ok) {
+      return Response.redirect(`${appUrl}/login?error=Failed+to+load+GitHub+profile`, 302);
+    }
+    const ghUser = (await userRes.json()) as { email?: string | null; name?: string | null; login?: string };
+
+    let email = typeof ghUser.email === 'string' ? ghUser.email : undefined;
+    if (!email) {
+      const emailsRes = await fetch('https://api.github.com/user/emails', { headers: ghHeaders });
+      if (emailsRes.ok) {
+        const emails = (await emailsRes.json()) as Array<{ email: string; primary: boolean; verified: boolean }>;
+        const primaryVerified = emails.find((e) => e.primary && e.verified) ?? emails.find((e) => e.verified);
+        email = primaryVerified?.email;
+      }
+    }
+
+    if (!email) {
+      return Response.redirect(`${appUrl}/login?error=No+verified+email+received+from+GitHub`, 302);
+    }
+
+    const name = ghUser.name || ghUser.login;
+    const result = await githubLogin({ email, name: name ?? undefined }, options);
+    const cookies = buildAuthCookies(result.tokens, options);
+
+    const redirectResponse = new Response(null, {
+      status: 302,
+      headers: { Location: `${appUrl}${target}` },
+    });
+    for (const cookie of cookies) {
+      redirectResponse.headers.append('Set-Cookie', cookie);
+    }
+    return redirectResponse;
+  } catch (err) {
+    console.error('Failed to complete GitHub login callback:', err);
+    return Response.redirect(`${appUrl}/login?error=Unexpected+login+error`, 302);
+  }
+}
+
 export async function handleRefreshToken(req: Request, options?: AuthControllerOptions): Promise<Response> {
   try {
     let data: Record<string, unknown> = {};
@@ -324,6 +432,12 @@ export async function authRouter(req: Request, options?: AuthControllerOptions):
     }
     if (pathname.endsWith('/google') || pathname.endsWith('/auth/google')) {
       return handleGoogleRedirect(req);
+    }
+    if (pathname.endsWith('/github/callback') || pathname.endsWith('/auth/github/callback')) {
+      return handleGithubCallback(req, options);
+    }
+    if (pathname.endsWith('/github') || pathname.endsWith('/auth/github')) {
+      return handleGithubRedirect(req);
     }
   }
 

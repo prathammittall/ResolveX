@@ -639,6 +639,15 @@ export async function googleLogin(
   if (!email || !email.includes('@')) {
     throw new AuthError('VALIDATION_ERROR', 'A valid email from Google is required', 400);
   }
+  return finishSocialLogin(client, email, name, options);
+}
+
+async function finishSocialLogin(
+  client: DbClient,
+  email: string,
+  name: string | undefined,
+  options: AuthControllerOptions,
+): Promise<AuthSuccessResult> {
 
   let user = await findUserByEmail(client, email);
 
@@ -677,4 +686,37 @@ export async function googleLogin(
     user: formatAuthUser(user, membership),
     tokens,
   };
+}
+
+
+export type GithubAuthInput = {
+  email?: string;
+  name?: string;
+};
+
+/**
+ * Authenticate via GitHub OAuth: the route handler resolves the verified email/name
+ * from GitHub's token + user APIs, then this finds or provisions the matching account.
+ */
+export async function githubLogin(
+  input: GithubAuthInput | unknown,
+  options: AuthControllerOptions = {},
+): Promise<AuthSuccessResult> {
+  const client = options.db ?? defaultDb;
+
+  let email: string | undefined;
+  let name: string | undefined;
+
+  if (typeof input === 'object' && input !== null) {
+    const raw = input as Record<string, unknown>;
+    if (typeof raw.email === 'string') {
+      email = raw.email.toLowerCase().trim();
+      name = typeof raw.name === 'string' ? raw.name.trim() : undefined;
+    }
+  }
+
+  if (!email || !email.includes('@')) {
+    throw new AuthError('VALIDATION_ERROR', 'A valid email from GitHub is required', 400);
+  }
+  return finishSocialLogin(client, email, name, options);
 }
