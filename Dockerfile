@@ -88,9 +88,12 @@ FROM production AS runner
 #   docker build --target migrate -t resolvex-migrate .  &&  docker run --env DATABASE_URL=... resolvex-migrate
 # -----------------------------------------------------------------------------
 FROM base AS migrate
-COPY --from=pruner /app/out/json/ .
-RUN npm install --legacy-peer-deps --no-audit --no-fund && npm cache clean --force
-COPY --from=pruner /app/out/full/ .
+# Prisma Composer imports a peer from the root install. Use the complete lockfile
+# and keep peer and development dependencies for this one-shot image.
+COPY . .
+RUN npm ci --include=dev --no-audit --no-fund && \
+    npm run db:migrate --workspace=server -- --help && \
+    npm cache clean --force
 WORKDIR /app/apps/server
 CMD ["npm", "run", "db:migrate"]
 
