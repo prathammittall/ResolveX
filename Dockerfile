@@ -4,6 +4,13 @@
 # Base stage: Minimal Node.js Alpine runtime with tsx and utilities
 # -----------------------------------------------------------------------------
 FROM node:24-alpine AS base
+# Build-only npm settings for constrained networks. Keep dual-stack fallback.
+ARG NODE_OPTIONS=--dns-result-order=ipv4first
+ARG npm_config_maxsockets=8
+ARG npm_config_fetch_retries=2
+ARG npm_config_fetch_retry_mintimeout=2000
+ARG npm_config_fetch_retry_maxtimeout=10000
+ARG npm_config_fetch_timeout=60000
 
 # Install libc6-compat for compatibility, openssl for TLS/crypto, and dumb-init for PID 1 signal handling
 RUN apk add --no-cache libc6-compat openssl dumb-init && \
@@ -90,10 +97,13 @@ FROM production AS runner
 FROM base AS migrate
 # Prisma Composer imports a peer from the root install. Use the complete lockfile
 # and keep peer and development dependencies for this one-shot image.
-COPY . .
-RUN npm ci --include=dev --no-audit --no-fund && \
-    npm run db:migrate --workspace=server -- --help && \
+# Cache dependencies across source edits and skip unrelated UI workspaces.
+COPY package.json package-lock.json ./
+COPY apps/server/package.json ./apps/server/
+RUN npm ci --workspace=server --include-workspace-root --include=dev --no-audit --no-fund && \
     npm cache clean --force
+COPY apps/server/ ./apps/server/
+RUN npm run db:migrate --workspace=server -- --help
 WORKDIR /app/apps/server
 CMD ["npm", "run", "db:migrate"]
 
