@@ -1,6 +1,13 @@
 # ResolveX web (Next.js) image. Build from the repository root:
 #   docker build -f apps/web/Dockerfile -t resolvex-web .
 FROM node:24-alpine AS base
+# Build-only npm settings for constrained networks. Keep dual-stack fallback.
+ARG NODE_OPTIONS=--dns-result-order=ipv4first
+ARG npm_config_maxsockets=8
+ARG npm_config_fetch_retries=2
+ARG npm_config_fetch_retry_mintimeout=2000
+ARG npm_config_fetch_retry_maxtimeout=10000
+ARG npm_config_fetch_timeout=60000
 RUN apk add --no-cache libc6-compat dumb-init
 WORKDIR /app
 
